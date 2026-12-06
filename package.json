@@ -1,0 +1,22 @@
+{
+  "name": "maclab-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "test": "bun test packages",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "tui": "bun apps/tui/src/main.tsx",
+    "tui:mock": "bun apps/tui/src/main.tsx --mock",
+    "gui": "bun run --cwd apps/desktop start",
+    "gui:mock": "bun run --cwd apps/desktop start:mock",
+    "gui:web": "bun run --cwd apps/desktop web"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  }
+}

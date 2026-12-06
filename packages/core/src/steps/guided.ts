@@ -1,0 +1,103 @@
+import type { StepContext, StepDef } from '../types';
+import { PATHS, probe } from '../util';
+
+export interface TailscaleStatus {
+  running: boolean;
+  state: string;
+  name: string | null;
+  ip: string | null;
+}
+
+export async function tailscaleStatus(ctx: StepContext): Promise<TailscaleStatus> {
+  const r = await probe(ctx, PATHS.tailscaleCli, ['status', '--json']);
+  try {
+    const j = JSON.parse(r.stdout) as {
+      BackendState?: string;
+      Self?: { DNSName?: string; TailscaleIPs?: string[] };
+    };
+    const state = j.BackendState ?? 'Unknown';
+    return {
+      running: state === 'Running',
+      state,
+      name: j.Self?.DNSName?.replace(/\.$/, '') || null,
+      ip: j.Self?.TailscaleIPs?.find((a) => a.startsWith('100.')) ?? null,
+    };
+  } catch {
+    return { running: false, state: r.code === 127 ? 'NotInstalled' : 'Stopped', name: null, ip: null };
+  }
+}
+
+async function listening(ctx: StepContext, port: number): Promise<boolean> {
+  const r = await probe(ctx, PATHS.nc, ['-z', '-G', '1', '127.0.0.1', String(port)]);
+  return r.code === 0;
+}
+
+const SHARING = 'x-apple.systempreferences:com.apple.Sharing-Settings.extension';
+
+export const guidedSteps: StepDef[] = [
+  {
+    id: 'tailscale.connected',
+    screen: 'tailscale',
+    title: 'Connect Tailscale',
+    why: 'Tailscale gives this Mac a private address reachable from your phone anywhere, without opening ports on your router.',
+    mode: 'guided',
+    dependsOn: ['tool.tailscale'],
+    guide: {
+      instructions: [
+        'Open Tailscale (it appears in the menu bar).',
+        'Allow its network extension when macOS asks (System Settings → General → Login Items & Extensions).',
+        'Sign in to your tailnet in the browser window it opens.',
+        'Recommended: in the Tailscale admin console, disable key expiry for this machine.',
+      ],
+      openApp: 'Tailscale',
+      openLabel: 'Open Tailscale',
+    },
+    async check(ctx) {
+      const s = await tailscaleStatus(ctx);
+      if (s.running) return { ok: true, detail: `Connected as ${s.name ?? 'this Mac'} (${s.ip ?? 'no IPv4'})` };
+      const words: Record<string, string> = {
+        NeedsLogin: 'Waiting for you to sign in',
+        NeedsMachineAuth: 'Waiting for admin approval in the tailnet',
+        Stopped: 'Tailscale is not running',
+        NotInstalled: 'Tailscale is not installed',
+      };
+      return { ok: false, detail: words[s.state] ?? `Tailscale: ${s.state}` };
+    },
+  },
+  {
+    id: 'remote.ssh',
+    screen: 'remote',
+    title: 'Remote Login (SSH)',
+    why: 'Terminal access for maintenance, from your laptop or phone over Tailscale.',
+    mode: 'guided',
+    guide: {
+      instructions: ['Open System Settings → General → Sharing.', 'Turn on "Remote Login".', 'Keep access limited to your account.'],
+      settingsUrl: SHARING,
+      openLabel: 'Open Sharing settings',
+    },
+    async check(ctx) {
+      const ok = await listening(ctx, 22);
+      return { ok, detail: ok ? 'SSH is accepting connections' : 'Remote Login is off' };
+    },
+  },
+  {
+    id: 'remote.screensharing',
+    screen: 'remote',
+    title: 'Screen Sharing',
+    why: 'See and control the desktop with the Screen Sharing app, for anything that needs the GUI.',
+    mode: 'guided',
+    guide: {
+      instructions: [
+        'Open System Settings → General → Sharing.',
+        'Turn on "Screen Sharing".',
+        'Running without a monitor? An HDMI dummy plug gives Screen Sharing a sensible resolution.',
+      ],
+      settingsUrl: SHARING,
+      openLabel: 'Open Sharing settings',
+    },
+    async check(ctx) {
+      const ok = await listening(ctx, 5900);
+      return { ok, detail: ok ? 'Screen Sharing is on' : 'Screen Sharing is off' };
+    },
+  },
+];

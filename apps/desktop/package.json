@@ -1,0 +1,28 @@
+{
+  "name": "@maclab/desktop",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "start": "bun scripts/build.ts && electron .",
+    "start:mock": "bun scripts/build.ts && electron . --mock",
+    "web": "bun scripts/web.ts",
+    "tui": "bun scripts/build.ts && ELECTRON_RUN_AS_NODE=1 electron dist/tui.mjs"
+  },
+  "dependencies": {
+    "@maclab/core": "workspace:*",
+    "@maclab/mock": "workspace:*",
+    "@maclab/system-node": "workspace:*",
+    "@maclab/tui": "workspace:*",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "trustedDependencies": ["electron"],
+  "devDependencies": {
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.6.1",
+    "playwright-core": "^1.65.2"
+  }
+}

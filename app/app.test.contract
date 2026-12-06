@@ -1,8 +1,0 @@
-test "essentials list renders"
-  expect tree has "root"
-  expect tree has "probe-brew"
-  expect tree has "probe-codex"
-
-test "refresh re-checks"
-  tap "refresh"
-  expect state gen == 1

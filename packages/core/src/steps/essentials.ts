@@ -1,0 +1,145 @@
+import type { StepContext, StepDef } from '../types';
+import { PATHS, claudePath, firstLine, must, probe, run } from '../util';
+
+async function version(ctx: StepContext, cmd: string, args = ['--version']) {
+  const r = await probe(ctx, cmd, args);
+  return r.code === 0 ? { ok: true, detail: firstLine(r.stdout) || 'installed' } : { ok: false, detail: 'not installed' };
+}
+
+async function brewInstall(ctx: StepContext, args: string[]) {
+  ctx.progress('installing');
+  await must(ctx, PATHS.brew, ['install', ...args], 30 * 60_000);
+}
+
+export const essentialSteps: StepDef[] = [
+  {
+    id: 'tool.clt',
+    screen: 'essentials',
+    title: 'Xcode Command Line Tools',
+    why: 'Compilers, git and headers that Homebrew and almost every developer tool need.',
+    mode: 'auto',
+    commands: () => [
+      'touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress',
+      `${PATHS.softwareupdate} --list   # find "Command Line Tools for Xcode-…"`,
+      `sudo ${PATHS.softwareupdate} --install "<that label>" --verbose`,
+    ],
+    check: (ctx) =>
+      probe(ctx, PATHS.xcodeSelect, ['-p']).then((r) =>
+        r.code === 0 ? { ok: true, detail: r.stdout.trim() } : { ok: false, detail: 'not installed' },
+      ),
+    async apply(ctx) {
+      const flag = '/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress';
+      ctx.progress('downloading');
+      await must(ctx, '/usr/bin/touch', [flag]);
+      const list = await must(ctx, PATHS.softwareupdate, ['--list'], 5 * 60_000);
+      const labels = [...list.stdout.matchAll(/\*\s*Label:\s*(Command Line Tools for Xcode-[\d.]+)/g)].map((m) => m[1]!);
+      const label = labels.sort().pop();
+      if (!label) throw new Error('softwareupdate did not offer Command Line Tools');
+      ctx.progress('installing');
+      const r = await ctx.sys.execAsAdmin(`${PATHS.softwareupdate} --install '${label}' --verbose\nrm -f ${flag}`, {
+        reason: 'install the Xcode Command Line Tools',
+        onLine: (l) => ctx.log(l),
+        timeoutMs: 60 * 60_000,
+      });
+      if (r.code !== 0) throw new Error(r.stderr.trim() || 'softwareupdate failed');
+    },
+  },
+  {
+    id: 'tool.homebrew',
+    screen: 'essentials',
+    title: 'Homebrew',
+    why: 'The package manager maclab uses for the other tools, and you will for everything else.',
+    mode: 'auto',
+    dependsOn: ['tool.clt'],
+    commands: () => [
+      '# latest Homebrew.pkg from github.com/Homebrew/brew/releases',
+      `sudo ${PATHS.installer} -pkg Homebrew.pkg -target /`,
+    ],
+    check: (ctx) => version(ctx, PATHS.brew),
+    async apply(ctx) {
+      const rel = JSON.parse(await ctx.sys.fetchText('https://api.github.com/repos/Homebrew/brew/releases/latest')) as {
+        tag_name: string;
+        assets: { name: string; browser_download_url: string }[];
+      };
+      const pkg = rel.assets.find((a) => a.name.endsWith('.pkg'));
+      if (!pkg) throw new Error(`Homebrew ${rel.tag_name} has no .pkg`);
+      const dir = await ctx.sys.makeTempDir();
+      const dest = `${dir}/${pkg.name}`;
+      ctx.log(`Downloading Homebrew ${rel.tag_name}`);
+      ctx.progress('downloading', 0);
+      await ctx.sys.download(pkg.browser_download_url, dest, (f) => ctx.progress('downloading', f));
+      ctx.progress('installing');
+      const r = await ctx.sys.execAsAdmin(`${PATHS.installer} -pkg '${dest}' -target /`, {
+        reason: 'install Homebrew',
+        onLine: (l) => ctx.log(l),
+        timeoutMs: 20 * 60_000,
+      });
+      if (r.code !== 0) throw new Error(r.stderr.trim() || 'installer failed');
+    },
+  },
+  {
+    id: 'tool.gh',
+    screen: 'essentials',
+    title: 'GitHub CLI',
+    why: 'Clone, review and open pull requests from the terminal; agents use it too.',
+    mode: 'auto',
+    dependsOn: ['tool.homebrew'],
+    commands: () => [`${PATHS.brew} install gh`],
+    check: (ctx) => version(ctx, PATHS.gh),
+    apply: (ctx) => brewInstall(ctx, ['gh']),
+  },
+  {
+    id: 'tool.mise',
+    screen: 'essentials',
+    title: 'mise',
+    why: 'Installs per-project Node, Ruby, Java and more without fighting system versions.',
+    mode: 'auto',
+    dependsOn: ['tool.homebrew'],
+    commands: () => [`${PATHS.brew} install mise`],
+    check: (ctx) => version(ctx, PATHS.mise),
+    apply: (ctx) => brewInstall(ctx, ['mise']),
+  },
+  {
+    id: 'tool.tailscale',
+    screen: 'essentials',
+    title: 'Tailscale',
+    why: 'Gives this Mac a private address your phone can reach from anywhere, with no open ports.',
+    mode: 'auto',
+    dependsOn: ['tool.homebrew'],
+    commands: () => [`${PATHS.brew} install --cask tailscale-app`],
+    async check(ctx) {
+      if (!(await ctx.sys.exists(PATHS.tailscaleApp))) return { ok: false, detail: 'not installed' };
+      return version(ctx, PATHS.tailscaleCli, ['version']);
+    },
+    apply: (ctx) => brewInstall(ctx, ['--cask', 'tailscale-app']),
+  },
+  {
+    id: 'tool.claude',
+    screen: 'essentials',
+    title: 'Claude Code',
+    why: 'Anthropic\'s coding agent CLI. Both runners drive it.',
+    mode: 'auto',
+    commands: () => ['curl -fsSL https://claude.ai/install.sh | bash'],
+    check: (ctx) => version(ctx, claudePath(ctx.sys.home)),
+    async apply(ctx) {
+      ctx.progress('downloading');
+      const dir = await ctx.sys.makeTempDir();
+      const script = `${dir}/claude-install.sh`;
+      await ctx.sys.download('https://claude.ai/install.sh', script, () => {});
+      ctx.progress('installing');
+      const r = await run(ctx, PATHS.bash, [script], 15 * 60_000);
+      if (r.code !== 0) throw new Error(firstLine(r.stderr) || 'Claude Code installer failed');
+    },
+  },
+  {
+    id: 'tool.codex',
+    screen: 'essentials',
+    title: 'Codex',
+    why: 'OpenAI\'s coding agent CLI. Both runners drive it.',
+    mode: 'auto',
+    dependsOn: ['tool.homebrew'],
+    commands: () => [`${PATHS.brew} install --cask codex`],
+    check: (ctx) => version(ctx, PATHS.codex),
+    apply: (ctx) => brewInstall(ctx, ['--cask', 'codex']),
+  },
+];

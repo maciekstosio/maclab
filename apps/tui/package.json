@@ -1,0 +1,15 @@
+{
+  "name": "@maclab/tui",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@maclab/core": "workspace:*",
+    "@maclab/mock": "workspace:*",
+    "@maclab/system-node": "workspace:*",
+    "ink": "^8.0.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3"
+  }
+}

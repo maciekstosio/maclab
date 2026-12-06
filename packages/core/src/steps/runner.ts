@@ -1,0 +1,173 @@
+import type { RunnerId, StepContext, StepDef } from '../types';
+import { PATHS, claudePath, firstLine, must, parseLatestMacYml, probe } from '../util';
+
+export interface RunnerRecipe {
+  id: RunnerId;
+  name: string;
+  summary: string;
+  repo: string;
+  app: string; // bundle name in /Applications
+  /** Picks the arm64 macOS zip from latest-mac.yml. */
+  asset: RegExp;
+}
+
+export const RUNNERS: Record<RunnerId, RunnerRecipe> = {
+  orca: {
+    id: 'orca',
+    name: 'Orca',
+    summary: 'Agent IDE with bots, orchestration and a mobile companion app.',
+    repo: 'stablyai/orca',
+    app: 'Orca.app',
+    asset: /arm64-mac\.zip$/,
+  },
+  t3code: {
+    id: 't3code',
+    name: 'T3 Code',
+    summary: 'Control Claude Code and Codex from any computer or phone.',
+    repo: 'pingdotgg/t3code',
+    app: 'T3 Code.app',
+    asset: /-arm64\.zip$/,
+  },
+};
+
+export const LAUNCH_AGENT_LABEL = 'dev.maclab.runner';
+const agentPath = (home: string) => `${home}/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist`;
+
+function recipe(ctx: StepContext): RunnerRecipe {
+  const id = ctx.choices.runner;
+  if (!id) throw new Error('Choose a runner first');
+  return RUNNERS[id];
+}
+
+export function launchAgentPlist(appName: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${LAUNCH_AGENT_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/bin/open</string><string>-a</string><string>/Applications/${appName}</string></array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+`;
+}
+
+export const runnerSteps: StepDef[] = [
+  {
+    id: 'runner.app',
+    screen: 'runner',
+    title: 'Install runner',
+    why: 'Downloads the latest release from GitHub, verifies its checksum and installs it in Applications. It updates itself afterwards.',
+    mode: 'auto',
+    commands: (c) => {
+      const r = c.runner ? RUNNERS[c.runner] : null;
+      if (!r) return ['# choose a runner'];
+      return [
+        `# latest-mac.yml from github.com/${r.repo}/releases/latest`,
+        '# download the arm64 .zip, verify its sha512',
+        `${PATHS.ditto} -x -k <zip> /Applications`,
+      ];
+    },
+    async check(ctx) {
+      if (!ctx.choices.runner) return { ok: false, detail: 'No runner chosen' };
+      const r = recipe(ctx);
+      const ok = await ctx.sys.exists(`/Applications/${r.app}`);
+      return { ok, detail: ok ? `${r.name} is installed` : `${r.name} is not installed` };
+    },
+    async apply(ctx) {
+      const r = recipe(ctx);
+      const base = `https://github.com/${r.repo}/releases/latest/download`;
+      const meta = parseLatestMacYml(await ctx.sys.fetchText(`${base}/latest-mac.yml`));
+      const file = meta.files.find((f) => r.asset.test(f.url));
+      if (!file) throw new Error(`${r.name} ${meta.version}: no arm64 zip in latest-mac.yml`);
+      const dir = await ctx.sys.makeTempDir();
+      const zip = `${dir}/${file.url}`;
+      ctx.log(`Downloading ${r.name} ${meta.version} (${Math.round(file.size / 1e6)} MB)`);
+      ctx.progress('downloading', 0);
+      await ctx.sys.download(`${base}/${file.url}`, zip, (f) => ctx.progress('downloading', f));
+      ctx.progress('installing');
+      const sum = await ctx.sys.sha512Base64(zip);
+      if (file.sha512 && sum !== file.sha512) throw new Error('Checksum mismatch: the download is corrupt or was tampered with');
+      ctx.log('Checksum verified');
+      await must(ctx, PATHS.ditto, ['-x', '-k', zip, '/Applications'], 10 * 60_000);
+    },
+  },
+  {
+    id: 'runner.login',
+    screen: 'runner',
+    title: 'Open at login',
+    why: 'Starts the runner whenever you log in (automatic login included), so it is there after a reboot.',
+    mode: 'auto',
+    dependsOn: ['runner.app'],
+    commands: (c, sys) => [
+      `# write ${agentPath(sys.home)}`,
+      `${PATHS.launchctl} bootstrap gui/$(id -u) ${agentPath(sys.home)}`,
+    ],
+    async check(ctx) {
+      if (!ctx.choices.runner) return { ok: false, detail: 'No runner chosen' };
+      const text = await ctx.sys.readFile(agentPath(ctx.sys.home));
+      const ok = !!text && text.includes(`/Applications/${recipe(ctx).app}`);
+      return { ok, detail: ok ? 'Opens at login' : 'Does not open at login' };
+    },
+    async apply(ctx) {
+      const r = recipe(ctx);
+      const path = agentPath(ctx.sys.home);
+      await ctx.sys.writeFile(path, launchAgentPlist(r.app));
+      ctx.log(`Wrote ${path}`);
+      const uid = (await probe(ctx, PATHS.id, ['-u'])).stdout.trim();
+      // Already loaded is fine; the plist is used at next login either way.
+      await ctx.sys.exec(PATHS.launchctl, ['bootout', `gui/${uid}/${LAUNCH_AGENT_LABEL}`]);
+      await must(ctx, PATHS.launchctl, ['bootstrap', `gui/${uid}`, path]);
+    },
+  },
+];
+
+export const accountSteps: StepDef[] = [
+  {
+    id: 'account.claude',
+    screen: 'accounts',
+    title: 'Claude',
+    why: 'Signs Claude Code in with your Anthropic account. A browser window opens on this Mac.',
+    mode: 'action',
+    actionLabel: 'Log in to Claude',
+    dependsOn: ['tool.claude'],
+    commands: (_c, sys) => [`${claudePath(sys.home)} auth login`],
+    async check(ctx) {
+      const r = await probe(ctx, claudePath(ctx.sys.home), ['auth', 'status']);
+      try {
+        const j = JSON.parse(r.stdout) as { loggedIn?: boolean; authMethod?: string };
+        return j.loggedIn
+          ? { ok: true, detail: `Logged in (${j.authMethod ?? 'account'})` }
+          : { ok: false, detail: 'Not logged in' };
+      } catch {
+        return { ok: false, detail: r.code === 127 ? 'Claude Code is not installed' : 'Not logged in' };
+      }
+    },
+    async apply(ctx) {
+      ctx.progress('waiting');
+      ctx.log('Finish signing in in the browser window that opened.');
+      await must(ctx, claudePath(ctx.sys.home), ['auth', 'login'], 15 * 60_000);
+    },
+  },
+  {
+    id: 'account.codex',
+    screen: 'accounts',
+    title: 'Codex',
+    why: 'Signs Codex in with your ChatGPT account. A browser window opens on this Mac.',
+    mode: 'action',
+    actionLabel: 'Log in to Codex',
+    dependsOn: ['tool.codex'],
+    commands: () => [`${PATHS.codex} login`],
+    async check(ctx) {
+      const r = await probe(ctx, PATHS.codex, ['login', 'status']);
+      if (r.code === 0) return { ok: true, detail: firstLine(r.stdout) || 'Logged in' };
+      return { ok: false, detail: r.code === 127 ? 'Codex is not installed' : 'Not logged in' };
+    },
+    async apply(ctx) {
+      ctx.progress('waiting');
+      ctx.log('Finish signing in in the browser window that opened.');
+      await must(ctx, PATHS.codex, ['login'], 15 * 60_000);
+    },
+  },
+];

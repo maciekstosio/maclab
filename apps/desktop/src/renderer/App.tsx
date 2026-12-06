@@ -1,0 +1,471 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
+import {
+  CONNECT_GUIDE,
+  PRESETS,
+  RUNNERS,
+  SCREEN_TITLES,
+  SCREEN_WHY,
+  type Intent,
+  type PresetId,
+  type RunnerId,
+  type StepStatus,
+  type StepView,
+  type ViewState,
+} from '@maclab/core';
+import { client, type DevInfo } from './client';
+
+const send = (i: Intent) => void client.dispatch(i);
+
+function useView(): ViewState | null {
+  const [v, setV] = useState<ViewState | null>(null);
+  useEffect(() => client.subscribe(setV), []);
+  return v;
+}
+
+export function App() {
+  const v = useView();
+  const [devOpen, setDevOpen] = useState(false);
+  if (!v) return <div className="boot">Checking this Mac…</div>;
+  const idx = v.flow.indexOf(v.screen);
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">maclab</div>
+        <ol className="flow">
+          {v.flow.map((s, i) => (
+            <li key={s} className={i === idx ? 'current' : i < idx ? 'past' : ''}>
+              <button
+                type="button"
+                onClick={() => send({ type: 'goto', screen: s })}
+                disabled={v.busy}
+                aria-current={i === idx ? 'step' : undefined}
+                data-testid={`nav-${s}`}
+              >
+                <span className="dot" aria-hidden />
+                {SCREEN_TITLES[s]}
+              </button>
+            </li>
+          ))}
+        </ol>
+        {v.mode === 'mock' && (
+          <button type="button" className="dev-toggle" onClick={() => setDevOpen((o) => !o)} data-testid="dev-toggle">
+            {devOpen ? 'Hide' : 'Show'} mock controls
+          </button>
+        )}
+      </aside>
+
+      <main className="main">
+        {v.mode === 'mock' && (
+          <div className="mock-banner" role="status" data-testid="mock-banner">
+            MOCK{v.scenario ? ` · ${v.scenario}` : ''} — nothing on this Mac is checked or changed
+          </div>
+        )}
+        <header className="screen-head">
+          <p className="eyebrow">
+            Step {idx + 1} of {v.flow.length}
+          </p>
+          <h1>{SCREEN_TITLES[v.screen]}</h1>
+          <p className="lede">{SCREEN_WHY[v.screen]}</p>
+        </header>
+
+        <section className="content">
+          <Screen v={v} />
+        </section>
+
+        <Footer v={v} />
+      </main>
+
+      {devOpen && v.mode === 'mock' && <DevPanel v={v} />}
+      {v.prompt && <PasswordDialog reason={v.prompt.reason} mock={v.mode === 'mock'} />}
+    </div>
+  );
+}
+
+function Screen({ v }: { v: ViewState }) {
+  if (v.screen === 'preset')
+    return (
+      <>
+        <Choices
+          options={(Object.keys(PRESETS) as PresetId[]).map((id) => ({
+            id,
+            title: PRESETS[id].title,
+            summary: PRESETS[id].summary,
+            info: PRESETS[id].consequences,
+          }))}
+          chosen={v.choices.preset}
+          onChoose={(id) => send({ type: 'choosePreset', preset: id })}
+          disabled={v.busy}
+        />
+        {v.choices.preset && <Steps v={v} />}
+      </>
+    );
+  if (v.screen === 'runner')
+    return (
+      <>
+        <Choices
+          options={(Object.keys(RUNNERS) as RunnerId[]).map((id) => ({
+            id,
+            title: RUNNERS[id].name,
+            summary: RUNNERS[id].summary,
+            info: `Installed from github.com/${RUNNERS[id].repo} releases, checksum-verified, and kept up to date by the app itself.`,
+          }))}
+          chosen={v.choices.runner}
+          onChoose={(id) => send({ type: 'chooseRunner', runner: id })}
+          disabled={v.busy}
+        />
+        {v.choices.runner && <Steps v={v} />}
+      </>
+    );
+  if (v.screen === 'connect') return <Connect v={v} />;
+  if (v.screen === 'ready')
+    return (
+      <div className="ready" data-testid="ready">
+        <div className="ready-mark" aria-hidden>
+          ✓
+        </div>
+        <p>This Mac is ready. Your runner opens at login, and you can reach it from your phone over Tailscale.</p>
+      </div>
+    );
+  return <Steps v={v} />;
+}
+
+function Choices<T extends string>(props: {
+  options: { id: T; title: string; summary: string; info: string }[];
+  chosen: T | null;
+  onChoose(id: T): void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="choices" role="radiogroup">
+      {props.options.map((o) => (
+        <div key={o.id} className={`choice ${props.chosen === o.id ? 'chosen' : ''}`}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={props.chosen === o.id}
+            disabled={props.disabled}
+            onClick={() => props.onChoose(o.id)}
+            data-testid={`choose-${o.id}`}
+          >
+            <span className="radio" aria-hidden />
+            <span>
+              <strong>{o.title}</strong>
+              <span className="muted">{o.summary}</span>
+            </span>
+          </button>
+          <Info text={o.info} label={`About ${o.title}`} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Info({ text, label }: { text: string; label: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <span className="info" ref={ref}>
+      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        i
+      </button>
+      {open && (
+        <span className="popover" role="tooltip">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Steps({ v }: { v: ViewState }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [cmds, setCmds] = useState(false);
+  useEffect(() => setOpen(null), [v.screen]);
+  // Expand a step automatically when it starts running or fails.
+  const active = v.steps.find((s) => s.status.kind === 'running' || s.status.kind === 'failed');
+  useEffect(() => {
+    if (active) setOpen(active.id);
+  }, [active?.id, active?.status.kind]);
+
+  return (
+    <div className="steps">
+      <div className="steps-head">
+        <span className="muted">{v.steps.filter((s) => s.status.kind === 'done').length} of {v.steps.length} done</span>
+        <span className="spacer" />
+        <label className="toggle">
+          <input type="checkbox" checked={cmds} onChange={(e) => setCmds(e.target.checked)} /> Show commands
+        </label>
+        <button type="button" className="ghost" onClick={() => send({ type: 'refresh' })} disabled={v.busy} data-testid="refresh">
+          Check again
+        </button>
+      </div>
+      <ul>
+        {v.steps.map((s) => (
+          <StepRow key={s.id} s={s} open={open === s.id} cmds={cmds} busy={v.busy} onToggle={() => setOpen(open === s.id ? null : s.id)} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function StepRow({ s, open, cmds, busy, onToggle }: { s: StepView; open: boolean; cmds: boolean; busy: boolean; onToggle(): void }) {
+  const st = s.status;
+  const done = st.kind === 'done';
+  return (
+    <li className={`step ${st.kind}`} data-testid={`step-${s.id}`}>
+      <div className="step-row">
+        <StatusIcon s={st} />
+        <button type="button" className="step-title" onClick={onToggle} aria-expanded={open}>
+          <strong>{s.title}</strong>
+          {s.mode === 'guided' && <span className="tag">you do this</span>}
+          {s.admin && <span className="tag">password</span>}
+          <span className="detail" title={done ? `Done — ${st.detail}` : undefined}>
+            {statusText(st)}
+          </span>
+        </button>
+        <StepAction s={s} busy={busy} />
+      </div>
+      {st.kind === 'running' && st.progress !== undefined && (
+        <div className="progress" role="progressbar" aria-valuenow={Math.round(st.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+          <div style={{ width: `${st.progress * 100}%` }} />
+        </div>
+      )}
+      {(open || cmds) && (
+        <div className="step-body">
+          {open && <p>{s.why}</p>}
+          {open && s.guide && !done && (
+            <>
+              <ol className="instructions">
+                {s.guide.instructions.map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+              </ol>
+              <div className="media">{s.guide.media ? <img src={s.guide.media} alt="" /> : <span>Screen recording coming soon</span>}</div>
+            </>
+          )}
+          {cmds && s.commands.length > 0 && (
+            <pre className="commands">{s.commands.map((c) => `$ ${c}`).join('\n')}</pre>
+          )}
+          {open && s.log.length > 0 && <pre className="log">{s.log.slice(-12).join('\n')}</pre>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function StepAction({ s, busy }: { s: StepView; busy: boolean }) {
+  const st = s.status.kind;
+  if (st === 'failed')
+    return (
+      <button type="button" onClick={() => send({ type: 'retry', id: s.id })} disabled={busy} data-testid={`retry-${s.id}`}>
+        Retry
+      </button>
+    );
+  if (s.mode === 'guided' && s.guide && st !== 'done')
+    return (
+      <button type="button" onClick={() => send({ type: 'open', id: s.id })} data-testid={`open-${s.id}`}>
+        {s.guide.openLabel ?? 'Open'}
+      </button>
+    );
+  if (s.mode === 'action' && st !== 'done')
+    return (
+      <button type="button" onClick={() => send({ type: 'runStep', id: s.id })} disabled={busy || st === 'running'} data-testid={`run-${s.id}`}>
+        {s.actionLabel ?? 'Run'}
+      </button>
+    );
+  return null;
+}
+
+function StatusIcon({ s }: { s: StepStatus }) {
+  const label = { done: 'Done', failed: 'Failed', missing: 'Not done', running: 'Working', checking: 'Checking', queued: 'Queued', unknown: 'Unknown' }[s.kind];
+  return <span className={`icon ${s.kind}`} role="img" aria-label={label} />;
+}
+
+function statusText(s: StepStatus): string {
+  switch (s.kind) {
+    case 'done':
+      return s.detail;
+    case 'missing':
+      return s.detail ?? 'Not done';
+    case 'failed':
+      return s.reason;
+    case 'queued':
+      return 'Queued';
+    case 'checking':
+      return 'Checking…';
+    case 'running': {
+      const word = { downloading: 'Downloading', installing: 'Installing', applying: 'Applying', waiting: 'Waiting for you' }[s.phase];
+      return s.progress !== undefined ? `${word} · ${Math.round(s.progress * 100)}%` : `${word}…`;
+    }
+    default:
+      return '';
+  }
+}
+
+function Footer({ v }: { v: ViewState }) {
+  const idx = v.flow.indexOf(v.screen);
+  const visible = (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner);
+  const pending = visible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done');
+  const applyLabel = v.screen === 'preset' ? 'Apply' : v.screen === 'runner' ? 'Get it' : 'Set up all';
+  return (
+    <footer className="footer">
+      {v.message && <span className="message">{v.message}</span>}
+      <button type="button" className="ghost" onClick={() => send({ type: 'back' })} disabled={idx === 0 || v.busy} data-testid="back">
+        Back
+      </button>
+      <span className="spacer" />
+      {v.canSkip && (
+        <button type="button" className="ghost" onClick={() => send({ type: 'skip' })} data-testid="skip">
+          Skip
+        </button>
+      )}
+      {pending ? (
+        <button type="button" className="primary" onClick={() => send({ type: 'applyAll' })} disabled={v.busy} data-testid="apply">
+          {v.busy ? 'Working…' : applyLabel}
+        </button>
+      ) : v.screen === 'ready' ? (
+        <button type="button" className="primary" onClick={() => window.close()} data-testid="done">
+          Done
+        </button>
+      ) : (
+        <button type="button" className="primary" onClick={() => send({ type: 'next' })} disabled={!v.canNext} data-testid="next">
+          {v.screen === 'connect' ? 'Ready!' : 'Next'}
+        </button>
+      )}
+    </footer>
+  );
+}
+
+function Connect({ v }: { v: ViewState }) {
+  const runner = v.choices.runner;
+  const g = runner ? CONNECT_GUIDE[runner] : null;
+  const qr = useMemo(() => {
+    if (!g) return '';
+    const q = qrcode(0, 'M');
+    q.addData(g.appStore);
+    q.make();
+    return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+  }, [g]);
+  return (
+    <div className="connect">
+      <div className="card address">
+        <div>
+          <p className="muted">This Mac on your tailnet</p>
+          <p className="big" data-testid="ts-name">
+            {v.connect.tailscaleName ?? 'Tailscale not connected'}
+          </p>
+          <p className="mono">{v.connect.tailscaleIp ?? '—'}</p>
+        </div>
+        {qr && (
+          <figure className="qr">
+            <div dangerouslySetInnerHTML={{ __html: qr }} />
+            <figcaption>Get {runner ? RUNNERS[runner].name : ''} on your phone</figcaption>
+          </figure>
+        )}
+      </div>
+      {g ? (
+        <div className="columns">
+          <div className="card">
+            <h2>Phone</h2>
+            <ol>
+              {g.phone.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ol>
+          </div>
+          <div className="card">
+            <h2>Laptop (optional)</h2>
+            <ol>
+              {g.laptop.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      ) : (
+        <p className="warn">No runner chosen yet. Go back to the Runner step.</p>
+      )}
+      {v.choices.preset === 'secure' && <p className="warn">After a power cut this Mac is unreachable until FileVault is unlocked.</p>}
+    </div>
+  );
+}
+
+function PasswordDialog({ reason, mock }: { reason: string; mock: boolean }) {
+  const [pw, setPw] = useState('');
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div className="scrim">
+      <form
+        className="dialog"
+        role="alertdialog"
+        aria-labelledby="pw-title"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send({ type: 'submitPassword', password: pw });
+        }}
+      >
+        <h2 id="pw-title">Administrator password</h2>
+        <p>maclab needs your password to {reason}.</p>
+        <input ref={ref} type="password" value={pw} onChange={(e) => setPw(e.target.value)} aria-label="Password" data-testid="password" />
+        {mock && <p className="muted small">Mock: any password works; "wrong" fails.</p>}
+        <div className="dialog-actions">
+          <button type="button" className="ghost" onClick={() => send({ type: 'cancelPrompt' })}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" data-testid="password-ok">
+            OK
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function DevPanel({ v }: { v: ViewState }) {
+  const [info, setInfo] = useState<DevInfo | null>(null);
+  useEffect(() => {
+    void client.dev.info().then(setInfo);
+    return client.dev.onFacts((facts) => setInfo((i) => (i ? { ...i, facts } : i)));
+  }, [v.scenario]);
+  if (!info) return null;
+  const bools = Object.entries(info.facts).filter(([, val]) => typeof val === 'boolean');
+  return (
+    <aside className="dev" aria-label="Mock controls">
+      <h2>Mock controls</h2>
+      <label>
+        Scenario{' '}
+        <select value={info.scenario ?? ''} onChange={(e) => void client.dev.setScenario(e.target.value)}>
+          {info.scenarios.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </label>
+      <p className="muted small">Flip what the fake Mac "is", as if you changed it yourself.</p>
+      <div className="facts">
+        {bools.map(([k, val]) => (
+          <label key={k}>
+            <input type="checkbox" checked={val as boolean} onChange={(e) => void client.dev.setFact(k, e.target.checked)} /> {k}
+          </label>
+        ))}
+        <label>
+          tailscaleState{' '}
+          <select value={String(info.facts.tailscaleState)} onChange={(e) => void client.dev.setFact('tailscaleState', e.target.value)}>
+            {['Stopped', 'NeedsLogin', 'Running'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </aside>
+  );
+}

@@ -7,41 +7,37 @@ a decision changes.
 
 ## Layout
 
-- `SPEC.md` — product + architecture spec.
-- `app/` — the Exact app (GUI on macOS, web build is mock-only). The TUI will be a separate Bun binary (SPEC §9 M0). Its own
-  `app/AGENTS.md` covers Exact's workflow; run Exact commands from `app/`.
-- Planned (SPEC §4): `packages/core` (pure TS engine), `packages/mock`.
+- `packages/core` — pure TS engine + step catalog (no Node/browser imports).
+- `packages/mock` — fake Mac (`MockSystem`), scenarios, and the flow tests.
+- `packages/system-node` — the real `System` (child_process, fetch, fs).
+- `apps/tui` — Ink TUI. `apps/desktop` — Electron main/preload/renderer.
 
-Exact checkout: `/Users/agent/projects/exact` (linked as `app/.exact/checkout`).
-Exact is pre-1.0 and changes daily. Built and tested against commit
-`7f9ba110b518c05d51802dcb2d685cf9bc499f35`; don't `git pull` it casually.
-
-To see real (read-only) probes on macOS through the driver:
-`bun exact.mjs agent macos --process all=real "clock data" "screenshot .exact/mac.png window"`
-(without `--process`, the driver runs no child processes).
+Stack: TypeScript, Electron + React + Ink. Bun is the dev toolchain (`bun install`).
 
 ## Mock mode — use it while developing
 
 Never run real setup steps (sudo, installs, System Settings changes) on the
-development Mac to test the UI. Use mock mode:
+development Mac. Use mock mode:
 
 ```sh
-cd app
-bun exact.mjs test web                                   # tests, mock data
-bun exact.mjs agent web "tap refresh" "screenshot .exact/web.png"   # drive + look
-bun exact.mjs web                                        # live dev loop for a person
+bun test packages                                        # engine flow tests
+bun run tui:mock                                         # TUI, scenario fresh
+bun apps/tui/src/main.tsx --mock=flaky --screen essentials --print   # one frame, for agents
+bun run gui:mock                                         # Electron GUI, mock
+bun run gui:web                                          # GUI in a browser, ?mock=<scenario>&screen=<id>
+bun --cwd apps/desktop scripts/drive.ts                  # click through the GUI, screenshots in apps/desktop/.shots
+MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --mock=done --screen connect
 ```
 
-The web host has no child processes, so app.ts answers from mock data there.
-On macOS (`bun exact.mjs mac --run`) the app is **real**: only read-only
-probes (`--version`, status checks) are allowed until the engine's mock
-switch (SPEC §5) exists.
+Scenarios: fresh, partial, done, flaky, secure, offline. Real mode (`bun run tui`,
+`bun run gui`) only *checks* until you press Apply / Set up / a step button —
+don't press them on the dev Mac.
 
 ## Rules
 
-- All logic that touches the Mac goes through the `System` interface (SPEC §4.2);
-  never call child-process directly from UI-facing code once `packages/core` exists.
-- Every program the app starts needs a literal grant line in `app/app.ts`'s
-  `grants` (a literal array `.join('\n')`; computed grants are refused).
-- Exact feedback notes (`bun exact.mjs feedback note`) may be sent to Expo;
-  don't enable sending without the user's OK.
+- All logic that touches the Mac goes through the `System` interface; steps use
+  absolute command paths (`PATHS` in `packages/core/src/util.ts`).
+- When a step runs a new command, teach `MockSystem.run` that command too, and
+  cover it in `packages/mock/src/flow.test.ts`.
+- `packages/core` must stay free of Node and DOM imports.
+- Run `bun test packages` and `bun run typecheck` before committing.

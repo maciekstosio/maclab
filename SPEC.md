@@ -5,8 +5,9 @@ delegate work to from your phone. It targets macOS and mobile development, so
 the machine runs **with a logged-in GUI session** (Xcode, Simulator, UI tests,
 keychain signing all need one).
 
-It has two front ends over one engine: a **GUI** (native macOS window) and a
-**TUI** (terminal). Both have a **mock mode** that changes nothing on the Mac,
+It has two front ends over one engine: a **GUI** (Electron window) and a
+**TUI** (terminal, Ink) — both shipped in one self-contained `maclab.app`, so a
+vanilla macOS account needs nothing else installed. Both have a **mock mode** that changes nothing on the Mac,
 so the UI can be developed, reviewed by coding agents, and tested by hand.
 
 ---
@@ -193,118 +194,110 @@ unreachable until FileVault is unlocked."
 
 ## 4. Architecture
 
+Stack: **TypeScript everywhere; Electron + React (GUI) + Ink (TUI)**. Bun is the
+dev toolchain only; at runtime everything runs on Electron's bundled Node.
+
 ```
-maclab/
-  packages/core/      # pure TS: steps, engine, manifest, state. No I/O imports.
-  packages/system/    # System interface + real impl (via @exact/child-process)
-  packages/mock/      # Mock System + scenarios
-  app/                # Exact app: GUI (macOS) entry + terminal entry
-```
-
-### 4.1 Step model
-
-```ts
-type Status =
-  | { kind: "unknown" }
-  | { kind: "done"; detail: string }          // tooltip text
-  | { kind: "missing"; detail?: string }
-  | { kind: "running"; phase: "downloading" | "installing" | "applying";
-      progress?: number; logTail?: string[] }
-  | { kind: "failed"; reason: string; logPath: string; retryable: boolean };
-
-interface Step {
-  id: string;                    // "preset.firewall", "tool.homebrew", ...
-  screen: ScreenId;
-  title: string;
-  why: string;                   // ⓘ popover / guided explanation
-  dependsOn: string[];
-  mode: "auto" | "guided";
-  needsSudo?: boolean;
-  check(sys: System): Promise<Status>;
-  apply?(sys: System, report: (s: Status) => void): Promise<void>; // auto only
-  guide?: { settingsUrl?: string; media?: string; instructions: string[] };
-}
+packages/core/         pure TS: types, step catalog, engine. No Node/browser imports
+                       (runs in Electron main, the TUI, tests and a browser).
+packages/mock/         MockSystem (a fake Mac of "facts") + scenarios + flow tests.
+packages/system-node/  real System on Node: child_process, fetch, fs, crypto.
+apps/tui/              Ink UI + CLI entry (--mock, --screen, --print).
+apps/desktop/          Electron: main (owns engine + System), preload (IPC bridge),
+                       renderer (React). scripts/build.ts also bundles the TUI
+                       into dist/tui.mjs.
 ```
 
-The **engine** owns: step graph, run queue, batching sudo, retries, polling
-checks on the visible screen, and persisting `state.json`. Front ends consume a
-single `ViewState` and send `Intent`s (`choosePreset`, `runAll`, `retry(id)`,
-`openSettings(id)`, `refresh`, `chooseRunner`, `next`, `back`, `skip`).
+**One app, both modes.** The TUI runs on the app's own binary as Node:
+`ELECTRON_RUN_AS_NODE=1 maclab.app/Contents/MacOS/maclab …/dist/tui.mjs`.
+A `maclab` shim on PATH does exactly that (VS Code's `code` uses the same trick).
+It needs no window server, so it works in Terminal and over SSH.
 
-### 4.2 System interface (the only way to touch the Mac)
+**Logic in TS, commands in shell.** The engine (state machine, dependency
+graph, progress, JSON, retries, mock) is TS. Each step's actual work is a few
+literal commands, shown in the UI under **Show commands** so nothing is hidden.
 
-```ts
-interface System {
-  exec(cmd: string, args: string[], opts?): Promise<ExecResult>;
-  execStream(cmd, args, onLine): Promise<ExecResult>;
-  execAsAdmin(script: string): Promise<ExecResult>;     // one password prompt
-  download(url, dest, onProgress): Promise<void>;
-  sha(path, algo): Promise<string>;
-  readFile / writeFile / exists;
-  openUrl(url: string): Promise<void>;                  // x-apple.systempreferences:… too
-  fetchJson(url: string): Promise<unknown>;             // GitHub release API
-  now(): number; sleep(ms): Promise<void>;              // injectable clock
-}
-```
+### 4.1 Step model (`packages/core/src/types.ts`)
 
-Real impl uses `@exact/child-process` with explicit `process.spawn` grants for
-each program (`/usr/bin/osascript`, `/usr/bin/curl`, `/usr/sbin/softwareupdate`,
-`/usr/bin/pmset`, brew, …).
+Each step has `id`, `screen`, `title`, `why`, `mode`, optional `dependsOn`,
+`appliesTo(choices)`, `commands()` (displayed), `check()`, `apply()`, `guide`.
+
+- `auto` — maclab applies it. `admin: true` steps without `apply` are batched:
+  their `commands()` run as **one** admin script (one password prompt).
+- `guided` — the person does it (System Settings / an app); maclab checks.
+- `action` — runs when its button is pressed (Claude/Codex logins).
+
+Statuses: `unknown | checking | done | missing | queued | running(phase, progress) | failed(reason)`.
+A step is done only if its `check()` passes now; failures stay visible until it does.
+
+The **engine** owns screens, statuses, logs, sudo batching, dependency waits
+("Needs Homebrew first"), polling of guided/action steps (3 s) on the visible
+screen, the password prompt, and `state.json`. UIs render one `ViewState` and
+send `Intent`s (`choosePreset`, `chooseRunner`, `applyAll`, `runStep`, `retry`,
+`open`, `refresh`, `next`, `back`, `skip`, `goto`, `submitPassword`, `cancelPrompt`).
+
+### 4.2 System interface — the only way to touch the Mac
+
+`exec` (streams lines), `execAsAdmin`, `download` (progress), `sha512Base64`,
+`fetchText`, `exists`, `readFile`, `writeFile`, `makeTempDir`, `openUrl`,
+`now`, `sleep`, `setPasswordProvider`.
+
+Admin elevation:
+- **GUI:** `osascript … with administrator privileges` — the native macOS dialog.
+- **TUI:** the TUI's own masked prompt → `sudo -k -S` (works over SSH).
+Scripts are written to a 0700 temp file; the password is only ever piped to sudo.
+
+All commands use absolute paths (`/opt/homebrew/bin/brew`, …) because an app
+launched from Finder has no shell PATH.
 
 ### 4.3 Persistence & logs
 
-- `~/.config/maclab/state.json` — preset, runner choice, screen reached,
-  per-step last result. Schema-versioned.
-- `~/Library/Logs/maclab/<date>/<step>.log` — full output per step.
+- `~/.config/maclab/state.json` — `{version, screen, choices}`; resumes there.
+- Per-step logs are kept in memory (last 200 lines) and shown in the UI.
+  TODO: also write `~/Library/Logs/maclab/<date>/<step>.log`.
 
 ## 5. Mock mode
 
-Goal: anyone — you, Claude, Codex — can run the full UI with realistic
-behaviour and **zero side effects**, deterministically.
+Anyone — you, Claude, Codex — can run the full UI with realistic behaviour and
+**zero side effects**.
 
-- **Enable:** `maclab --mock[=<scenario>]` (GUI or TUI) or `MACLAB_MOCK=…`.
-  The **web build is mock-only** (child processes don't exist there), which
-  gives agents a browser target for Exact's driver (`tree`, `screenshot`,
-  `tap`, `clock`).
-- **Isolation:** mock mode constructs `MockSystem` and never constructs the
-  real one. A persistent **MOCK** banner is shown. State goes to
-  `~/.config/maclab/mock/` (or memory), never the real state file.
-- **Scenarios** (`packages/mock/scenarios/*.json`): a set of machine "facts"
-  plus behaviours.
-  - `fresh` — brand-new Mac, nothing done.
-  - `partial` — preset applied, Homebrew + gh installed, Tailscale missing.
-  - `done` — everything configured (tests the re-run/greyed-out view).
-  - `flaky` — Homebrew download fails twice then succeeds; Codex install fails
-    permanently; sudo prompt cancelled once.
-  - `secure` — FileVault on; exercises Secure-preset warnings.
-  - `offline` — every network call fails.
-- **Facts drive checks.** Mock commands mutate facts (`pmset` sets
-  `sleep=0`, etc.), so check-after-apply is exercised for real.
-- **Guided steps** complete either after a configurable delay (simulates the
-  user doing it) or via the dev panel.
-- **Timing** uses the injected clock: realistic progress at normal speed,
-  instant with `--mock-speed=0`, and fully deterministic under Exact's driven
-  clock for agent screenshots and tests.
-- **Dev panel** (mock only, toggle with a shortcut / `--dev`): switch
-  scenario, jump to any screen, flip any fact, inject a failure into the next
-  step, reset.
-- **Deep links:** `--screen <id>` opens a screen directly, for screenshots.
+- **Enable:** `--mock[=<scenario>]` on GUI or TUI (`MACLAB_MOCK` for the GUI).
+  `bun run gui:web` serves the GUI in a plain browser over an in-page mock
+  engine (`?mock=flaky&screen=essentials&speed=1`).
+- **Isolation:** mock mode constructs `MockSystem` and never the real one; its
+  "files" (state.json included) live in memory. A **MOCK** banner is always shown.
+- **Facts drive checks.** MockSystem interprets the same commands the real
+  steps run (`pmset -a sleep 0` sets `sleep`, `brew install gh` sets `gh`…), so
+  check-after-apply is exercised for real.
+- **Scenarios** (`packages/mock/src/scenarios.ts`): `fresh`, `partial`, `done`,
+  `flaky` (password cancelled once, Homebrew download fails twice, Codex always
+  fails), `secure`, `offline`.
+- **Guided steps** complete a few seconds after "Open settings" (the simulated
+  person), or via the GUI's **mock controls** panel (flip any fact, switch scenario).
+- **Password prompts** appear in both UIs in mock; any password works, `wrong` fails.
+- **Timing:** `--speed 0` instant, `1` realistic.
+- **Deep links:** `--screen <id>`; TUI `--print` renders one frame and exits.
 
 ## 6. Distribution
 
-- `curl -fsSL <url>/install.sh | sh` → downloads `maclab.app` to
-  `/Applications` and links `maclab` (TUI) into `~/.local/bin`. A
+- `curl -fsSL <url>/install.sh | sh` → unpacks `maclab.app` into
+  `/Applications` and writes the `maclab` shim into `~/.local/bin`. A
   curl-downloaded app isn't quarantined, so no notarization needed for MVP.
 - `maclab` → TUI; `maclab gui` / opening the app → GUI.
-- Later: Developer ID signing + notarization for browser downloads.
+- TODO: electron-builder packaging, the shim, install.sh, release workflow.
+- Later: Developer ID signing + notarization for browser downloads; auto-update.
 
 ## 7. Testing
 
-- `core`: unit tests against `MockSystem` for every scenario (step ordering,
-  retries, sudo batching, resume, re-run detection).
-- UI: Exact `verify` on the mock web/macOS build; snapshot every screen in
-  `fresh`, `partial`, `done`, `flaky`.
-- Real-machine pass: a throwaway macOS VM (Tart/UTM) before each release.
+- `bun test packages` — engine flow tests over MockSystem: full fresh flow to
+  Ready, flaky retries and dependency waits, re-run (`done`), resume, secure
+  preset, offline, latest-mac.yml parsing.
+- GUI: `bun --cwd apps/desktop scripts/drive.ts` drives the real Electron app
+  (mock) with Playwright and writes `.shots/drive-*.png`.
+  Single screens: `MACLAB_SCREENSHOT=out.png electron apps/desktop --mock=done --screen connect`.
+- TUI: `maclab --mock=<scenario> --screen <id> --print` (also on Electron's Node).
+- Real-machine pass: a throwaway macOS VM (Tart/UTM) before each release —
+  never on the development Mac.
 
 ## 8. Decisions log
 
@@ -317,34 +310,34 @@ behaviour and **zero side effects**, deterministically.
   lives in its app), and Orca's docs recommend the desktop app for a Mac left
   signed in. Headless `t3` / `orca serve` can be revisited later.
 - **Presets instead of free toggles** — FileVault/auto-login/auto-boot conflict.
-- **GitHub releases for runners; brew for essentials.**
-- **Exact for UI, logic outside Exact**, so a failed Exact bet only costs the
-  front ends.
+- **No version pinning.** Essentials install current versions (brew / vendor
+  installers); runners install the latest GitHub release and self-update.
+  Integrity comes from checksums (runners: sha512 from `latest-mac.yml`).
+- **GitHub releases for runners; brew for essentials** (Homebrew itself from
+  its GitHub `.pkg`).
+- **Electron + React + Ink, not Exact** (2026-12-06). The Exact spike (commit
+  `aa78f38`) worked for GUI and web mock, but Exact's terminal host can't run
+  TS logic, so it couldn't deliver "one app, TUI + GUI". Electron can, via
+  `ELECTRON_RUN_AS_NODE`, on a vanilla Mac with nothing installed.
+- **TS for logic, shell for commands**, all commands visible (see §4).
 
 ## 9. Milestones
 
-- **M0 — Spike (done 2026-12-06, Exact `7f9ba11`):** `app/` probes the
-  essentials (`<tool> --version` via `@exact/child-process`).
-  - ✅ macOS GUI: real probes work (driven with `agent macos --process all=real`).
-  - ✅ Web: mock-only build works; tests pass; agents can screenshot it.
-  - ❌ Terminal: Exact's terminal host runs no TypeScript data module (only
-    none, or Rust compiled in), and child-process lists only macOS/Linux GUI
-    executors. **TUI therefore uses the fallback:** the same `packages/core`
-    engine under a Bun-compiled single binary with a TS terminal UI library
-    (Ink/OpenTUI), not Exact. Revisit if Exact gains TS data in the terminal.
-  - ⏭ LaunchAgent "open at login" not tested yet (needs a write to
-    `~/Library/LaunchAgents`; do it in a VM or mock).
-- **MVP:** this document.
+- **M0 — Spike (done):** Exact evaluated and replaced (see §8).
+- **MVP (in progress):** engine, mock, real System, TUI and GUI for all screens — done.
+  Remaining: packaging + shim + install.sh; on-disk logs; real-machine pass in a VM;
+  verify T3 Code pairing copy; record guide GIFs.
 - **M1 — Packages:** Mobile package (Xcode via xcodes, simulators, CocoaPods,
   watchman, fastlane, Android SDK?), plus a package picker.
-- **M2 — Accounts:** create extra (standard) users for agents.
+- **M2 — Accounts:** create extra (standard) users for agents. Note: Homebrew
+  is single-owner (`/opt/homebrew` belongs to whoever installed it), so a
+  second account can't `brew install` — M2 must design around that.
 
 ## 10. Open questions
 
-1. ~~Does Exact's terminal host support `@exact/child-process`?~~ No (see M0).
-   Pick the TUI library (Ink vs OpenTUI) when starting the TUI.
-2. Exact Claude Code auth-status command; Codex: `codex login status`.
-3. Does Orca reuse CLI logins or need its own account add?
-4. Can Orca's "auto-install updates" setting be set without its UI?
-5. T3 Code pairing steps for the connect screen.
-6. Where `install.sh` and release builds are hosted (GitHub repo name?).
+1. Does Orca reuse CLI logins or need its own account add?
+2. Can Orca's "auto-install updates" setting be set without its UI?
+3. T3 Code pairing steps for the connect screen (current copy is a placeholder).
+4. Where `install.sh` and release builds are hosted (GitHub repo name?).
+5. Exact deep link for the FileVault pane on current macOS (falls back to
+   Privacy & Security if the anchor is ignored).
