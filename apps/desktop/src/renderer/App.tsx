@@ -7,14 +7,24 @@ import {
   SCREEN_TITLES,
   SCREEN_WHY,
   type Intent,
+  type Override,
   type PresetId,
   type RunnerId,
   type StepStatus,
   type StepView,
   type ViewState,
 } from '@maclab/core';
-import { client, type DevInfo } from './client';
 
+interface Bridge {
+  subscribe(cb: (v: ViewState) => void): () => void;
+  dispatch(i: Intent): Promise<void>;
+}
+declare global {
+  interface Window {
+    maclab: Bridge;
+  }
+}
+const client = window.maclab;
 const send = (i: Intent) => void client.dispatch(i);
 
 function useView(): ViewState | null {
@@ -25,7 +35,7 @@ function useView(): ViewState | null {
 
 export function App() {
   const v = useView();
-  const [devOpen, setDevOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(() => new URLSearchParams(location.search).has('panel'));
   if (!v) return <div className="boot">Checking this Mac…</div>;
   const idx = v.flow.indexOf(v.screen);
   return (
@@ -48,17 +58,19 @@ export function App() {
             </li>
           ))}
         </ol>
-        {v.mode === 'mock' && (
-          <button type="button" className="dev-toggle" onClick={() => setDevOpen((o) => !o)} data-testid="dev-toggle">
-            {devOpen ? 'Hide' : 'Show'} mock controls
+        {v.mode !== 'real' && (
+          <button type="button" className="dev-toggle" onClick={() => setPanelOpen((o) => !o)} data-testid="panel-toggle">
+            {panelOpen ? 'Hide' : 'Show'} overrides
           </button>
         )}
       </aside>
 
       <main className="main">
-        {v.mode === 'mock' && (
-          <div className="mock-banner" role="status" data-testid="mock-banner">
-            MOCK{v.scenario ? ` · ${v.scenario}` : ''} — nothing on this Mac is checked or changed
+        {v.mode !== 'real' && (
+          <div className="mock-banner" role="status" data-testid="mode-banner">
+            {v.mode === 'hybrid'
+              ? 'HYBRID — checks read this Mac; nothing is changed, installs are simulated'
+              : 'TEST — nothing on this Mac is read or changed'}
           </div>
         )}
         <header className="screen-head">
@@ -76,8 +88,8 @@ export function App() {
         <Footer v={v} />
       </main>
 
-      {devOpen && v.mode === 'mock' && <DevPanel v={v} />}
-      {v.prompt && <PasswordDialog reason={v.prompt.reason} mock={v.mode === 'mock'} />}
+      {panelOpen && v.mode !== 'real' && <OverridePanel v={v} />}
+      {v.prompt && <PasswordDialog reason={v.prompt.reason} simulated={v.mode !== 'real'} />}
     </div>
   );
 }
@@ -399,7 +411,7 @@ function Connect({ v }: { v: ViewState }) {
   );
 }
 
-function PasswordDialog({ reason, mock }: { reason: string; mock: boolean }) {
+function PasswordDialog({ reason, simulated }: { reason: string; simulated: boolean }) {
   const [pw, setPw] = useState('');
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => ref.current?.focus(), []);
@@ -417,7 +429,7 @@ function PasswordDialog({ reason, mock }: { reason: string; mock: boolean }) {
         <h2 id="pw-title">Administrator password</h2>
         <p>maclab needs your password to {reason}.</p>
         <input ref={ref} type="password" value={pw} onChange={(e) => setPw(e.target.value)} aria-label="Password" data-testid="password" />
-        {mock && <p className="muted small">Mock: any password works; "wrong" fails.</p>}
+        {simulated && <p className="muted small">Simulated: any password works; "wrong" fails. Nothing is sent anywhere.</p>}
         <div className="dialog-actions">
           <button type="button" className="ghost" onClick={() => send({ type: 'cancelPrompt' })}>
             Cancel
@@ -431,41 +443,62 @@ function PasswordDialog({ reason, mock }: { reason: string; mock: boolean }) {
   );
 }
 
-function DevPanel({ v }: { v: ViewState }) {
-  const [info, setInfo] = useState<DevInfo | null>(null);
-  useEffect(() => {
-    void client.dev.info().then(setInfo);
-    return client.dev.onFacts((facts) => setInfo((i) => (i ? { ...i, facts } : i)));
-  }, [v.scenario]);
-  if (!info) return null;
-  const bools = Object.entries(info.facts).filter(([, val]) => typeof val === 'boolean');
+const OVERRIDE_LABELS: Record<Override, string> = { done: 'Done', missing: 'Not done', fail: 'Fail', 'fail-once': 'Fail once' };
+
+function OverridePanel({ v }: { v: ViewState }) {
+  const screens = v.flow.filter((s) => v.allSteps.some((x) => x.screen === s));
   return (
-    <aside className="dev" aria-label="Mock controls">
-      <h2>Mock controls</h2>
-      <label>
-        Scenario{' '}
-        <select value={info.scenario ?? ''} onChange={(e) => void client.dev.setScenario(e.target.value)}>
-          {info.scenarios.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-      </label>
-      <p className="muted small">Flip what the fake Mac "is", as if you changed it yourself.</p>
-      <div className="facts">
-        {bools.map(([k, val]) => (
-          <label key={k}>
-            <input type="checkbox" checked={val as boolean} onChange={(e) => void client.dev.setFact(k, e.target.checked)} /> {k}
-          </label>
-        ))}
-        <label>
-          tailscaleState{' '}
-          <select value={String(info.facts.tailscaleState)} onChange={(e) => void client.dev.setFact('tailscaleState', e.target.value)}>
-            {['Stopped', 'NeedsLogin', 'Running'].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
+    <aside className="dev" aria-label="Overrides">
+      <h2>Overrides</h2>
+      <p className="muted small">
+        {v.mode === 'hybrid' ? 'Left: what this Mac really says. Override any step to try other situations.' : 'Test mode: every step reads its override.'}
+      </p>
+      <div className="dev-actions">
+        <button type="button" onClick={() => send({ type: 'overrideAll', value: 'missing' })} data-testid="pretend-fresh">
+          Pretend fresh
+        </button>
+        <button type="button" onClick={() => send({ type: 'overrideAll', value: 'done' })}>
+          All done
+        </button>
+        {v.mode === 'hybrid' && (
+          <button type="button" onClick={() => send({ type: 'overrideAll', value: null })} data-testid="all-real">
+            All real
+          </button>
+        )}
       </div>
+      {screens.map((screen) => (
+        <section key={screen} className="ov-group">
+          <h3>{SCREEN_TITLES[screen]}</h3>
+          {v.allSteps
+            .filter((s) => s.screen === screen)
+            .map((s) => (
+              <div key={s.id} className={`ov-row ${s.override ? 'overridden' : ''}`}>
+                <span className="ov-title">
+                  {s.title}
+                  {s.real && (
+                    <span className={`ov-real ${s.real.ok ? 'ok' : ''}`} title={s.real.detail}>
+                      {s.real.ok ? '✓' : '○'} {s.real.detail}
+                    </span>
+                  )}
+                </span>
+                <select
+                  aria-label={`Override ${s.title}`}
+                  value={s.override ?? ''}
+                  disabled={v.busy}
+                  onChange={(e) => send({ type: 'override', id: s.id, value: (e.target.value || null) as Override | null })}
+                  data-testid={`override-${s.id}`}
+                >
+                  {v.mode === 'hybrid' && <option value="">Real</option>}
+                  {(Object.keys(OVERRIDE_LABELS) as Override[]).map((o) => (
+                    <option key={o} value={o}>
+                      {OVERRIDE_LABELS[o]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+        </section>
+      ))}
     </aside>
   );
 }

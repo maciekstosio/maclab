@@ -7,8 +7,8 @@ keychain signing all need one).
 
 It has two front ends over one engine: a **GUI** (Electron window) and a
 **TUI** (terminal, Ink) — both shipped in one self-contained `maclab.app`, so a
-vanilla macOS account needs nothing else installed. Both have a **mock mode** that changes nothing on the Mac,
-so the UI can be developed, reviewed by coding agents, and tested by hand.
+vanilla macOS account needs nothing else installed. Both have **hybrid** and **test** modes that change nothing on the Mac, so the
+UI can be developed, reviewed by coding agents, and tested by hand.
 
 ---
 
@@ -199,10 +199,13 @@ dev toolchain only; at runtime everything runs on Electron's bundled Node.
 
 ```
 packages/core/         pure TS: types, step catalog, engine. No Node/browser imports
-                       (runs in Electron main, the TUI, tests and a browser).
-packages/mock/         MockSystem (a fake Mac of "facts") + scenarios + flow tests.
-packages/system-node/  real System on Node: child_process, fetch, fs, crypto.
-apps/tui/              Ink UI + CLI entry (--mock, --screen, --print).
+                       (runs in Electron main, the TUI and tests). Also the CLI
+                       parser shared by both apps (cli.ts).
+packages/system-node/  NodeSystem (real: child_process, fetch, fs, crypto) and
+                       ReadOnlySystem (hybrid: allowlisted read-only commands).
+packages/testing/      NullSystem, RecordingSystem, redacted fixtures of real
+                       command output, capture script, all tests.
+apps/tui/              Ink UI + CLI entry.
 apps/desktop/          Electron: main (owns engine + System), preload (IPC bridge),
                        renderer (React). scripts/build.ts also bundles the TUI
                        into dist/tui.mjs.
@@ -214,7 +217,7 @@ A `maclab` shim on PATH does exactly that (VS Code's `code` uses the same trick)
 It needs no window server, so it works in Terminal and over SSH.
 
 **Logic in TS, commands in shell.** The engine (state machine, dependency
-graph, progress, JSON, retries, mock) is TS. Each step's actual work is a few
+graph, progress, JSON, retries, overrides) is TS. Each step's actual work is a few
 literal commands, shown in the UI under **Show commands** so nothing is hidden.
 
 ### 4.1 Step model (`packages/core/src/types.ts`)
@@ -253,28 +256,38 @@ launched from Finder has no shell PATH.
 ### 4.3 Persistence & logs
 
 - `~/.config/maclab/state.json` — `{version, screen, choices}`; resumes there.
+  Hybrid and test modes use `hybrid-state.json` / `test-state.json` (test mode
+  keeps it in memory).
 - Per-step logs are kept in memory (last 200 lines) and shown in the UI.
   TODO: also write `~/Library/Logs/maclab/<date>/<step>.log`.
 
-## 5. Mock mode
+## 5. Modes and overrides
 
 Anyone — you, Claude, Codex — can run the full UI with realistic behaviour and
-**zero side effects**.
+**zero side effects**. There is no fake Mac: checks are either real or overridden.
 
-- **Enable:** `--mock[=<scenario>]` on GUI or TUI (`MACLAB_MOCK` for the GUI).
-  `bun run gui:web` serves the GUI in a plain browser over an in-page mock
-  engine (`?mock=flaky&screen=essentials&speed=1`).
-- **Isolation:** mock mode constructs `MockSystem` and never the real one; its
-  "files" (state.json included) live in memory. A **MOCK** banner is always shown.
-- **Facts drive checks.** MockSystem interprets the same commands the real
-  steps run (`pmset -a sleep 0` sets `sleep`, `brew install gh` sets `gh`…), so
-  check-after-apply is exercised for real.
-- **Scenarios** (`packages/mock/src/scenarios.ts`): `fresh`, `partial`, `done`,
-  `flaky` (password cancelled once, Homebrew download fails twice, Codex always
-  fails), `secure`, `offline`.
-- **Guided steps** complete a few seconds after "Open settings" (the simulated
-  person), or via the GUI's **mock controls** panel (flip any fact, switch scenario).
-- **Password prompts** appear in both UIs in mock; any password works, `wrong` fails.
+| Mode | Flag | Checks | Applies | System |
+|---|---|---|---|---|
+| real | (none) | real | real | `NodeSystem` |
+| hybrid | `--hybrid` | real, read-only | simulated | `ReadOnlySystem` |
+| test | `--test` | overrides only (default `fresh`) | simulated | `NullSystem` |
+
+- **Overrides** per step: `done | missing | fail | fail-once` (null = real).
+  From the CLI: `--as <fresh|partial|done|flaky>` (a set), `--override id=value`
+  (repeatable); in the UI: the **Overrides** panel (GUI "Show overrides", TUI `o`,
+  `--panel` opens it), which shows each step's real status next to its override.
+  Tests pass the same overrides to `new Engine(sys, { overrides })`.
+- **Hybrid isolation:** `ReadOnlySystem` runs only commands on an exact
+  allowlist (`isReadOnlyCommand` in `util.ts`: `pmset -g`, `--version`,
+  `status`, `defaults read`, `nc -z` on localhost, `open -a <app>`…), refuses
+  admin, downloads and writes (except its own state file), and records refusals.
+  Opening System Settings / apps is real in hybrid — it changes nothing.
+- **Test isolation:** `NullSystem` touches nothing; any command it gets is a
+  recorded violation (tests fail on it).
+- **Simulated applies:** log `[simulated] $ <cmd>`, show progress, ask for the
+  password where the real step would (any password works, `wrong` fails), then
+  honour `fail` / `fail-once`, and mark the step done.
+- A **HYBRID** / **TEST** banner is always shown.
 - **Timing:** `--speed 0` instant, `1` realistic.
 - **Deep links:** `--screen <id>`; TUI `--print` renders one frame and exits.
 
@@ -289,15 +302,27 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 
 ## 7. Testing
 
-- `bun test packages` — engine flow tests over MockSystem: full fresh flow to
-  Ready, flaky retries and dependency waits, re-run (`done`), resume, secure
-  preset, offline, latest-mac.yml parsing.
-- GUI: `bun --cwd apps/desktop scripts/drive.ts` drives the real Electron app
-  (mock) with Playwright and writes `.shots/drive-*.png`.
-  Single screens: `MACLAB_SCREENSHOT=out.png electron apps/desktop --mock=done --screen connect`.
-- TUI: `maclab --mock=<scenario> --screen <id> --print` (also on Electron's Node).
-- Real-machine pass: a throwaway macOS VM (Tart/UTM) before each release —
-  never on the development Mac.
+Layers, cheapest first (`bun test packages`):
+
+1. **Flow tests** (`flow.test.ts`): engine in test mode over overrides — fresh
+   flow to Ready, flaky retries, dependency waits, re-run, resume, secure preset.
+2. **Check tests** (`checks.test.ts`): every step's `check()` against **fixtures**
+   — real command output captured on real Macs (`packages/testing/fixtures`,
+   redacted; synthetic ones say `source: synthetic`).
+3. **Apply tests** (`apply.test.ts`): real mode over `RecordingSystem` — asserts
+   the exact commands, admin batches and downloads each step issues.
+4. **Read-only / CLI tests**: the hybrid allowlist and flag parsing.
+
+- **Capturing fixtures:** `bun run capture --label <name>` runs only read-only
+  commands and public fetches, redacts (emails, UUIDs, tailnet names, IPs,
+  user/host names) and writes JSON. Review the diff before committing.
+- **GUI:** `bun --cwd apps/desktop scripts/drive.ts` drives the real Electron
+  app (test mode) with Playwright and writes `.shots/drive-*.png`.
+  Single screens: `MACLAB_SCREENSHOT=out.png electron apps/desktop --test --as done --screen connect`.
+- **TUI:** `maclab --test --as flaky --screen essentials --print`.
+- **Real machine:** end-to-end in a throwaway macOS VM (Tart: clone a clean
+  image per run, drive the engine over SSH) — never on the development Mac.
+  Fresh-VM captures replace the synthetic fixtures.
 
 ## 8. Decisions log
 
@@ -324,7 +349,7 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 ## 9. Milestones
 
 - **M0 — Spike (done):** Exact evaluated and replaced (see §8).
-- **MVP (in progress):** engine, mock, real System, TUI and GUI for all screens — done.
+- **MVP (in progress):** engine, hybrid/test modes, real System, TUI and GUI for all screens — done.
   Remaining: packaging + shim + install.sh; on-disk logs; real-machine pass in a VM;
   verify T3 Code pairing copy; record guide GIFs.
 - **M1 — Packages:** Mobile package (Xcode via xcodes, simulators, CocoaPods,

@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/fdesetup status",
+  "code": 0,
+  "stdout": "FileVault is Off.\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

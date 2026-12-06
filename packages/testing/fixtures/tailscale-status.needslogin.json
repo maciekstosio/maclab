@@ -1,0 +1,8 @@
+{
+  "cmd": "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json",
+  "code": 0,
+  "stdout": "{\"BackendState\": \"NeedsLogin\", \"Self\": {}}",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

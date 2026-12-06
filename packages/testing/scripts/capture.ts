@@ -1,0 +1,98 @@
+// Records real command output into fixtures/, redacted. Read-only: runs a fixed
+// list of query commands and public HTTP GETs, nothing else.
+//
+//   bun packages/testing/scripts/capture.ts            # write fixtures (review the diff before committing!)
+//   bun packages/testing/scripts/capture.ts --label vm-fresh   # name suffix, e.g. from a fresh VM
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir, hostname, userInfo } from 'node:os';
+import { join } from 'node:path';
+import { PATHS, claudePath } from '@maclab/core';
+import { NodeSystem } from '@maclab/system-node';
+import { FIXTURE_DIR, redact, type Fixture } from '../src/fixtures';
+
+const labelArg = process.argv.indexOf('--label');
+const label = labelArg > 0 ? `.${process.argv[labelArg + 1]}` : '';
+const home = homedir();
+const sys = new NodeSystem({ admin: 'sudo' });
+const macos = execFileSync('/usr/bin/sw_vers', ['-productVersion']).toString().trim();
+const hostnames = [hostname(), hostname().replace(/\.local$/, ''), safe(() => execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName']).toString().trim())];
+const ctx = { user: userInfo().username, home, hostnames: hostnames.filter(Boolean) as string[] };
+
+function safe<T>(f: () => T): T | null {
+  try {
+    return f();
+  } catch {
+    return null;
+  }
+}
+
+/** name → [cmd, args]. Only queries. */
+const COMMANDS: Record<string, [string, string[]]> = {
+  'pmset-g': [PATHS.pmset, ['-g']],
+  'firewall-global': [PATHS.socketfilterfw, ['--getglobalstate']],
+  'firewall-stealth': [PATHS.socketfilterfw, ['--getstealthmode']],
+  'screensaver-idletime': [PATHS.defaults, ['-currentHost', 'read', 'com.apple.screensaver', 'idleTime']],
+  'autologin-user': [PATHS.defaults, ['read', '/Library/Preferences/com.apple.loginwindow', 'autoLoginUser']],
+  'fdesetup-status': [PATHS.fdesetup, ['status']],
+  'xcode-select-p': [PATHS.xcodeSelect, ['-p']],
+  'brew-version': [PATHS.brew, ['--version']],
+  'gh-version': [PATHS.gh, ['--version']],
+  'mise-version': [PATHS.mise, ['--version']],
+  'codex-version': [PATHS.codex, ['--version']],
+  'codex-login-status': [PATHS.codex, ['login', 'status']],
+  'claude-version': [claudePath(home), ['--version']],
+  'claude-auth-status': [claudePath(home), ['auth', 'status']],
+  'tailscale-version': [PATHS.tailscaleCli, ['version']],
+  'tailscale-status': [PATHS.tailscaleCli, ['status', '--json']],
+  'nc-22': [PATHS.nc, ['-z', '-G', '1', '127.0.0.1', '22']],
+  'nc-5900': [PATHS.nc, ['-z', '-G', '1', '127.0.0.1', '5900']],
+  // Read-only, but slow and asks Apple's servers: lists available updates.
+  'softwareupdate-list': [PATHS.softwareupdate, ['--list']],
+};
+
+/** Public pages the applies read. */
+const PAGES: Record<string, string> = {
+  'github-homebrew-latest': 'https://api.github.com/repos/Homebrew/brew/releases/latest',
+  'orca-latest-mac': 'https://github.com/stablyai/orca/releases/latest/download/latest-mac.yml',
+  't3code-latest-mac': 'https://github.com/pingdotgg/t3code/releases/latest/download/latest-mac.yml',
+};
+
+/** Keep only what the checks read from Tailscale's large status JSON. */
+function trimTailscale(stdout: string): string {
+  try {
+    const j = JSON.parse(stdout) as { BackendState?: string; Self?: { DNSName?: string; TailscaleIPs?: string[] } };
+    return JSON.stringify({ BackendState: j.BackendState, Self: { DNSName: j.Self?.DNSName, TailscaleIPs: j.Self?.TailscaleIPs } });
+  } catch {
+    return stdout;
+  }
+}
+
+function trimRelease(text: string): string {
+  const j = JSON.parse(text) as { tag_name: string; assets: { name: string; browser_download_url: string }[] };
+  return JSON.stringify({ tag_name: j.tag_name, assets: j.assets.map((a) => ({ name: a.name, browser_download_url: a.browser_download_url })) }, null, 2);
+}
+
+mkdirSync(FIXTURE_DIR, { recursive: true });
+for (const [name, [cmd, args]] of Object.entries(COMMANDS)) {
+  const r = await sys.exec(cmd, args, { timeoutMs: 120_000 });
+  const stdout = name === 'tailscale-status' ? trimTailscale(r.stdout) : r.stdout;
+  const f: Fixture = {
+    cmd: redact([cmd, ...args].join(' '), ctx),
+    code: r.code,
+    stdout: redact(stdout, ctx),
+    stderr: redact(r.stderr, ctx),
+    source: 'real',
+    macos,
+  };
+  writeFileSync(join(FIXTURE_DIR, `${name}${label}.json`), JSON.stringify(f, null, 2) + '\n');
+  console.log(`${name}${label}: exit ${r.code}`);
+}
+for (const [name, url] of Object.entries(PAGES)) {
+  const text = await sys.fetchText(url);
+  const body = name.startsWith('github-') ? trimRelease(text) : text;
+  const f: Fixture = { cmd: `GET ${url}`, code: 0, stdout: body, stderr: '', source: 'real', macos };
+  writeFileSync(join(FIXTURE_DIR, `${name}.json`), JSON.stringify(f, null, 2) + '\n');
+  console.log(`${name}: ${body.length} bytes`);
+}
+console.log(`\nWrote ${FIXTURE_DIR}. Review the diff for anything personal before committing.`);

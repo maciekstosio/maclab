@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/pmset -g",
+  "code": 0,
+  "stdout": "System-wide power settings:\nCurrently in use:\n standby              0\n autorestart          0\n disksleep            10\n sleep                1\n displaysleep         10\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

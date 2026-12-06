@@ -1,0 +1,8 @@
+{
+  "cmd": "GET https://github.com/stablyai/orca/releases/latest/download/latest-mac.yml",
+  "code": 0,
+  "stdout": "version: 1.4.292\nfiles:\n  - url: Orca-1.4.292-mac.zip\n    sha512: KLnfVO6HGXtIkDi9Ugosbxw8c+lA9FtPf9R6SlR81stfxV3TdGYzGW+txF8pDu8emntKNVJndW/VR+WYJtMRkw==\n    size: 277098767\n  - url: Orca-1.4.292-arm64-mac.zip\n    sha512: FpLpH6MPzpUFP0z13kk77/5MC6eU0BfUs2BZaSzscichig38vFLbtgDjbvpTK28Fr/fjWIxEv+c4umxa0PUOrQ==\n    size: 269489166\n  - url: orca-macos-x64.dmg\n    sha512: Dt6d9uXhVkBlLBezXxB0HiVHhPVvp1hpljMBfp3f2ctmNv8njdNy1fwSDu7e6AkQtCgRrWV7cltGRrG3vlLMyg==\n    size: 273615222\n  - url: orca-macos-arm64.dmg\n    sha512: 3psDhWMKclMU/rtLr/qlsyoqZzz3uI48pXmMJsV2Uiju9WY9Afh/81h0vzlJym0MJv4PRYd7d3rmDhDxYSQmuQ==\n    size: 265544846\npath: Orca-1.4.292-mac.zip\nsha512: KLnfVO6HGXtIkDi9Ugosbxw8c+lA9FtPf9R6SlR81stfxV3TdGYzGW+txF8pDu8emntKNVJndW/VR+WYJtMRkw==\nvendor:\n  daemonProtocolVersion: 69\nreleaseDate: '2026-12-06T10:42:05.250Z'\nminimumSystemVersion: 22.5.0\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

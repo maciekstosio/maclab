@@ -1,8 +1,0 @@
-{
-  "name": "@maclab/mock",
-  "private": true,
-  "type": "module",
-  "main": "src/index.ts",
-  "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@maclab/core": "workspace:*" }
-}

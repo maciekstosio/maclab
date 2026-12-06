@@ -2,7 +2,13 @@ export * from './types';
 export * from './engine';
 export { PRESETS } from './steps/preset';
 export { RUNNERS, LAUNCH_AGENT_LABEL } from './steps/runner';
-export { PATHS, claudePath, parseLatestMacYml, quote } from './util';
+export { presetSteps } from './steps/preset';
+export { essentialSteps } from './steps/essentials';
+export { guidedSteps } from './steps/guided';
+export { runnerSteps, accountSteps } from './steps/runner';
+export { PATHS, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
+export { tailscaleStatus } from './steps/guided';
+export { launchAgentPlist } from './steps/runner';
 
 export const SCREEN_TITLES: Record<import('./types').ScreenId, string> = {
   preset: 'Choose a preset',
@@ -52,3 +58,4 @@ export const CONNECT_GUIDE: Record<import('./types').RunnerId, { phone: string[]
     laptop: ['Open T3 Code on your laptop and add this Mac as a remote environment, using its Tailscale name.'],
   },
 };
+export { parseCli, CLI_HELP, type CliOptions } from './cli';

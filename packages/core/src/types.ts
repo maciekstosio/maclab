@@ -15,7 +15,8 @@ export interface ExecOptions {
 
 /** The only way maclab touches the Mac. Real (`system-node`) or mock. */
 export interface System {
-  readonly kind: 'real' | 'mock';
+  /** real: changes the Mac. readonly: refuses changes (hybrid). null: refuses everything (tests). */
+  readonly kind: 'real' | 'readonly' | 'null';
   readonly user: string;
   readonly home: string;
   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
@@ -51,6 +52,22 @@ export type StepStatus =
   | { kind: 'queued' }
   | { kind: 'running'; phase: 'downloading' | 'installing' | 'applying' | 'waiting'; progress?: number }
   | { kind: 'failed'; reason: string };
+
+/**
+ * Overrides replace a step's check result, and make its apply simulated.
+ *   done / missing: the step reads as that.
+ *   fail:      every apply fails.
+ *   fail-once: the first apply fails, the next succeeds.
+ */
+export type Override = 'done' | 'missing' | 'fail' | 'fail-once';
+export const OVERRIDES: Override[] = ['done', 'missing', 'fail', 'fail-once'];
+
+/**
+ * real:   real checks, real changes.
+ * hybrid: real checks (read-only System), overrides on top, applies simulated.
+ * test:   no System access at all; every step must be overridden.
+ */
+export type Mode = 'real' | 'hybrid' | 'test';
 
 export interface CheckResult {
   ok: boolean;
@@ -100,6 +117,8 @@ export interface StepDef {
   commands?(choices: Choices, sys: System): string[];
   /** Run as part of one admin script (preset screen). */
   admin?: boolean;
+  /** Its apply asks for the administrator password (shown, and simulated, as such). */
+  password?: boolean;
   check(ctx: StepContext): Promise<CheckResult>;
   apply?(ctx: StepContext): Promise<void>;
   guide?: Guide;
@@ -108,11 +127,15 @@ export interface StepDef {
 
 export interface StepView {
   id: string;
+  screen: ScreenId;
   title: string;
   why: string;
   mode: StepMode;
   admin: boolean;
   status: StepStatus;
+  /** What the real check said (hybrid), when it ran. */
+  real: CheckResult | null;
+  override: Override | null;
   commands: string[];
   log: string[];
   guide?: Guide;
@@ -130,12 +153,13 @@ export interface ConnectInfo {
 }
 
 export interface ViewState {
-  mode: 'real' | 'mock';
-  scenario: string | null;
+  mode: Mode;
   screen: ScreenId;
   flow: ScreenId[];
   choices: Choices;
   steps: StepView[];
+  /** Every step on every screen (the override panel). Empty in real mode. */
+  allSteps: StepView[];
   busy: boolean;
   canNext: boolean;
   canSkip: boolean;
@@ -157,5 +181,7 @@ export type Intent =
   | { type: 'back' }
   | { type: 'skip' }
   | { type: 'goto'; screen: ScreenId }
+  | { type: 'override'; id: string; value: Override | null }
+  | { type: 'overrideAll'; value: Override | null }
   | { type: 'submitPassword'; password: string }
   | { type: 'cancelPrompt' };

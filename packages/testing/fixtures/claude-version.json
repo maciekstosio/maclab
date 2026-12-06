@@ -1,0 +1,8 @@
+{
+  "cmd": "/Users/admin/.local/bin/claude --version",
+  "code": 0,
+  "stdout": "2.1.334 (Claude Code)\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

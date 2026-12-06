@@ -16,8 +16,8 @@
       "name": "@maclab/desktop",
       "dependencies": {
         "@maclab/core": "workspace:*",
-        "@maclab/mock": "workspace:*",
         "@maclab/system-node": "workspace:*",
+        "@maclab/testing": "workspace:*",
         "@maclab/tui": "workspace:*",
         "qrcode-generator": "^2.0.4",
         "react": "^19.3.1",
@@ -33,8 +33,8 @@
       "name": "@maclab/tui",
       "dependencies": {
         "@maclab/core": "workspace:*",
-        "@maclab/mock": "workspace:*",
         "@maclab/system-node": "workspace:*",
+        "@maclab/testing": "workspace:*",
         "ink": "^8.0.0",
         "react": "^19.3.1",
       },
@@ -45,16 +45,17 @@
     "packages/core": {
       "name": "@maclab/core",
     },
-    "packages/mock": {
-      "name": "@maclab/mock",
-      "dependencies": {
-        "@maclab/core": "workspace:*",
-      },
-    },
     "packages/system-node": {
       "name": "@maclab/system-node",
       "dependencies": {
         "@maclab/core": "workspace:*",
+      },
+    },
+    "packages/testing": {
+      "name": "@maclab/testing",
+      "dependencies": {
+        "@maclab/core": "workspace:*",
+        "@maclab/system-node": "workspace:*",
       },
     },
   },
@@ -72,9 +73,9 @@
 
     "@maclab/desktop": ["@maclab/desktop@workspace:apps/desktop"],
 
-    "@maclab/mock": ["@maclab/mock@workspace:packages/mock"],
-
     "@maclab/system-node": ["@maclab/system-node@workspace:packages/system-node"],
+
+    "@maclab/testing": ["@maclab/testing@workspace:packages/testing"],
 
     "@maclab/tui": ["@maclab/tui@workspace:apps/tui"],
 

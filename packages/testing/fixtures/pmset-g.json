@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/pmset -g",
+  "code": 0,
+  "stdout": "System-wide power settings:\nCurrently in use:\n standby              0\n Sleep On Power Button 1\n autorestartatconnect 0\n autorestart          1\n SleepServices        0\n powernap             0\n networkoversleep     0\n disksleep            0\n sleep                0 (sleep prevented by caffeinate, screensharingd)\n ttyskeepawake        1\n displaysleep         10\n tcpkeepalive         1\n lowpowermode         0\n womp                 1\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

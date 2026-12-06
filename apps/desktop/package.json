@@ -6,20 +6,21 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "start": "bun scripts/build.ts && electron .",
-    "start:mock": "bun scripts/build.ts && electron . --mock",
-    "web": "bun scripts/web.ts",
+    "drive": "bun scripts/drive.ts",
     "tui": "bun scripts/build.ts && ELECTRON_RUN_AS_NODE=1 electron dist/tui.mjs"
   },
   "dependencies": {
     "@maclab/core": "workspace:*",
-    "@maclab/mock": "workspace:*",
+    "@maclab/testing": "workspace:*",
     "@maclab/system-node": "workspace:*",
     "@maclab/tui": "workspace:*",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
-  "trustedDependencies": ["electron"],
+  "trustedDependencies": [
+    "electron"
+  ],
   "devDependencies": {
     "@types/react-dom": "^19.3.0",
     "electron": "^45.6.1",

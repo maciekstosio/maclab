@@ -1,0 +1,8 @@
+{
+  "cmd": "/Users/admin/.local/bin/claude auth status",
+  "code": 0,
+  "stdout": "{\n  \"loggedIn\": true,\n  \"authMethod\": \"claude.ai\",\n  \"apiProvider\": \"firstParty\",\n  \"analyticsDisabled\": false,\n  \"projectsDirectory\": \"/Users/admin/.claude/projects\",\n  \"configDirectory\": \"/Users/admin/.claude\",\n  \"loginExpiresAt\": \"2026-12-31T01:03:37.070Z\",\n  \"consoleProfileSignInOffered\": true,\n  \"email\": \"REDACTED\",\n  \"orgId\": \"REDACTED\",\n  \"orgName\": \"REDACTED\",\n  \"subscriptionType\": \"pro\",\n  \"storedClaudeAiLogin\": true,\n  \"planTier\": \"pro\",\n  \"storedLoginOrganizationUuid\": \"REDACTED\"\n}",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

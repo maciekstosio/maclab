@@ -3,9 +3,12 @@ import { essentialSteps } from './steps/essentials';
 import { guidedSteps, tailscaleStatus } from './steps/guided';
 import { presetSteps } from './steps/preset';
 import type {
+  CheckResult,
   Choices,
   ConnectInfo,
   Intent,
+  Mode,
+  Override,
   Prompt,
   ScreenId,
   StepContext,
@@ -15,9 +18,37 @@ import type {
   System,
   ViewState,
 } from './types';
-import { FLOW } from './types';
+import { FLOW, OVERRIDES } from './types';
 
 export const ALL_STEPS: StepDef[] = [...presetSteps, ...essentialSteps, ...guidedSteps, ...runnerSteps, ...accountSteps];
+
+/** Named override sets: `--as <name>`. */
+export const OVERRIDE_SETS: Record<string, { description: string; overrides: (ids: string[]) => Record<string, Override> }> = {
+  fresh: {
+    description: 'Every step reads as not done.',
+    overrides: (ids) => Object.fromEntries(ids.map((id) => [id, 'missing' as Override])),
+  },
+  done: {
+    description: 'Every step reads as done (a re-run).',
+    overrides: (ids) => Object.fromEntries(ids.map((id) => [id, 'done' as Override])),
+  },
+  partial: {
+    description: 'Preset applied; Command Line Tools, Homebrew and gh installed; the rest not done.',
+    overrides: (ids) =>
+      Object.fromEntries(
+        ids.map((id) => [id, (id.startsWith('preset.') || ['tool.clt', 'tool.homebrew', 'tool.gh'].includes(id) ? 'done' : 'missing') as Override]),
+      ),
+  },
+  flaky: {
+    description: 'Everything not done; Homebrew fails once, Codex and the runner always fail.',
+    overrides: (ids) => ({
+      ...Object.fromEntries(ids.map((id) => [id, 'missing' as Override])),
+      'tool.homebrew': 'fail-once',
+      'tool.codex': 'fail',
+      'runner.app': 'fail',
+    }),
+  },
+};
 
 const STATE_VERSION = 1;
 const LOG_LIMIT = 200;
@@ -29,16 +60,23 @@ interface Saved {
 }
 
 export interface EngineOptions {
-  scenario?: string | null;
+  /** hybrid/test: applies are simulated and overrides apply. Default: from the System's kind. */
+  mode?: Mode;
+  overrides?: Record<string, Override>;
+  /** Simulated timing: 1 realistic, 0 instant. */
+  speed?: number;
   /** Re-check guided/action steps while their screen is visible. 0 disables. */
   pollMs?: number;
   steps?: StepDef[];
 }
 
 export class Engine {
+  readonly mode: Mode;
   private screen: ScreenId = 'preset';
   private choices: Choices = { preset: null, runner: null };
   private status = new Map<string, StepStatus>();
+  private real = new Map<string, CheckResult>();
+  private overrides = new Map<string, Override>();
   private logs = new Map<string, string[]>();
   private busy = false;
   private prompt: Prompt | null = null;
@@ -50,16 +88,24 @@ export class Engine {
   private stopped = false;
   private readonly steps: StepDef[];
   private readonly pollMs: number;
-  private readonly scenario: string | null;
+  private readonly speed: number;
 
   constructor(
     private readonly sys: System,
     opts: EngineOptions = {},
   ) {
+    this.mode = opts.mode ?? (sys.kind === 'real' ? 'real' : sys.kind === 'readonly' ? 'hybrid' : 'test');
+    if (this.mode === 'real' && sys.kind !== 'real') throw new Error('real mode needs a real System');
+    if (this.mode !== 'real' && sys.kind === 'real') throw new Error(`${this.mode} mode must not get a System that changes the Mac`);
     this.steps = opts.steps ?? ALL_STEPS;
-    this.pollMs = opts.pollMs ?? 3000;
-    this.scenario = opts.scenario ?? null;
-    sys.setPasswordProvider?.((reason) => this.askPassword(reason));
+    this.pollMs = opts.pollMs ?? (this.mode === 'test' ? 0 : 3000);
+    this.speed = opts.speed ?? (this.mode === 'test' ? 0 : 1);
+    for (const [id, v] of Object.entries(opts.overrides ?? {})) this.setOverride(id, v);
+    if (this.mode === 'real') sys.setPasswordProvider?.((reason) => this.askPassword(reason));
+  }
+
+  get simulated(): boolean {
+    return this.mode !== 'real';
   }
 
   // ── public API ────────────────────────────────────────────────
@@ -70,6 +116,7 @@ export class Engine {
       this.screen = saved.screen;
       this.choices = saved.choices;
     }
+    if (this.simulated) await this.checkAll();
     await this.enter(this.screen);
   }
 
@@ -77,6 +124,7 @@ export class Engine {
     this.stopped = true;
     this.pollToken++;
     this.listeners.clear();
+    this.promptResolve?.(null);
   }
 
   subscribe(fn: (v: ViewState) => void): () => void {
@@ -91,12 +139,12 @@ export class Engine {
     const needsChoice =
       (this.screen === 'preset' && !this.choices.preset) || (this.screen === 'runner' && !this.choices.runner);
     return {
-      mode: this.sys.kind,
-      scenario: this.scenario,
+      mode: this.mode,
       screen: this.screen,
       flow: FLOW,
       choices: { ...this.choices },
       steps,
+      allSteps: this.simulated ? this.steps.filter((s) => s.appliesTo?.(this.choices) ?? true).map((s) => this.stepView(s)) : [],
       busy: this.busy,
       canNext: !this.busy && !needsChoice && allDone && this.screen !== 'ready',
       canSkip: !this.busy && !needsChoice && !allDone && this.screen !== 'ready',
@@ -130,6 +178,7 @@ export class Engine {
       case 'open':
         return this.open(intent.id);
       case 'refresh':
+        if (this.simulated) await this.checkAll();
         return this.checkScreen();
       case 'next':
         if (!this.view().canNext) return;
@@ -143,6 +192,15 @@ export class Engine {
       case 'goto':
         if (this.busy) return;
         return this.enter(intent.screen);
+      case 'override':
+        if (!this.simulated || this.busy) return;
+        this.setOverride(intent.id, intent.value);
+        return this.recheck(intent.id);
+      case 'overrideAll':
+        if (!this.simulated || this.busy) return;
+        for (const s of this.steps) this.setOverride(s.id, intent.value);
+        await this.checkAll();
+        return;
       case 'submitPassword':
         return this.resolvePrompt(intent.password);
       case 'cancelPrompt':
@@ -172,6 +230,7 @@ export class Engine {
   }
 
   private async refreshConnect(): Promise<void> {
+    if (this.mode === 'test') return;
     const s = await tailscaleStatus(this.ctx({ id: 'connect' } as StepDef));
     this.connect = { tailscaleName: s.name, tailscaleIp: s.ip };
     this.emit();
@@ -198,22 +257,55 @@ export class Engine {
     await Promise.all(steps.map((s) => this.check(s, opts.quiet)));
   }
 
+  /** Hybrid: every step's real status, for the override panel. */
+  private async checkAll(): Promise<void> {
+    const steps = this.steps.filter((s) => s.appliesTo?.(this.choices) ?? true);
+    await Promise.all(steps.map((s) => this.check(s, true)));
+  }
+
+  private async recheck(id: string): Promise<void> {
+    const s = this.steps.find((x) => x.id === id);
+    if (s) {
+      if (this.status.get(id)?.kind === 'failed') this.status.delete(id);
+      await this.check(s);
+    }
+  }
+
+  /** The real check, unless an override makes it irrelevant (test mode never reaches the System). */
+  private async realCheck(step: StepDef): Promise<CheckResult> {
+    const ov = this.overrides.get(step.id);
+    if (this.mode === 'test' && ov) return { ok: ov === 'done', detail: '' };
+    try {
+      const r = await step.check(this.ctx(step));
+      this.real.set(step.id, r);
+      return r;
+    } catch (e) {
+      const r = { ok: false, detail: (e as Error).message };
+      this.real.set(step.id, r);
+      return r;
+    }
+  }
+
   private async check(step: StepDef, quiet = false): Promise<boolean> {
     const cur = this.status.get(step.id);
     if (cur?.kind === 'running' || cur?.kind === 'queued') return false;
     if (!quiet || !cur) this.set(step.id, { kind: 'checking' });
-    try {
-      const r = await step.check(this.ctx(step));
-      const prev = this.status.get(step.id);
-      if (prev?.kind === 'running' || prev?.kind === 'queued') return r.ok;
-      // Keep a failure visible until the check actually passes.
-      if (!r.ok && prev?.kind === 'failed') return false;
-      this.set(step.id, r.ok ? { kind: 'done', detail: r.detail } : { kind: 'missing', detail: r.detail });
-      return r.ok;
-    } catch (e) {
-      this.set(step.id, { kind: 'missing', detail: (e as Error).message });
-      return false;
-    }
+    const real = await this.realCheck(step);
+    const ov = this.overrides.get(step.id);
+    const r: CheckResult =
+      ov === 'done' ? { ok: true, detail: 'Done (override)' } : ov ? { ok: false, detail: 'Not done (override)' } : real;
+    const prev = this.status.get(step.id);
+    if (prev?.kind === 'running' || prev?.kind === 'queued') return r.ok;
+    // Keep a failure visible until the check actually passes.
+    if (!r.ok && prev?.kind === 'failed') return false;
+    this.set(step.id, r.ok ? { kind: 'done', detail: r.detail } : { kind: 'missing', detail: r.detail });
+    return r.ok;
+  }
+
+  private setOverride(id: string, v: Override | null): void {
+    if (v === null) this.overrides.delete(id);
+    else if (OVERRIDES.includes(v)) this.overrides.set(id, v);
+    else throw new Error(`Unknown override "${v}" for ${id}. Use: ${OVERRIDES.join(', ')}`);
   }
 
   // ── applying ──────────────────────────────────────────────────
@@ -252,21 +344,35 @@ export class Engine {
       this.set(s.id, { kind: 'running', phase: 'applying' });
       this.log(s.id, ...(s.commands?.(this.choices, this.sys) ?? []).map((l) => `# ${l}`));
     }
+    const reason = 'change power and firewall settings';
     let result;
-    try {
-      result = await this.sys.execAsAdmin(['set -e', ...lines].join('\n'), {
-        reason: 'change power and firewall settings',
-        onLine: (l) => steps.forEach((s) => this.log(s.id, l)),
-      });
-    } catch (e) {
-      result = { code: 1, stdout: '', stderr: (e as Error).message };
+    if (this.simulated) {
+      result = await this.simulatedPassword(reason);
+      if (result.code === 0) {
+        await this.pause(600);
+        for (const s of steps) {
+          const fail = this.simulatedFailure(s);
+          if (fail) this.set(s.id, { kind: 'failed', reason: fail });
+          else this.setOverride(s.id, 'done');
+        }
+      }
+    } else {
+      try {
+        result = await this.sys.execAsAdmin(['set -e', ...lines].join('\n'), {
+          reason,
+          onLine: (l) => steps.forEach((s) => this.log(s.id, l)),
+        });
+      } catch (e) {
+        result = { code: 1, stdout: '', stderr: (e as Error).message };
+      }
     }
     if (result.code !== 0) {
-      const reason = /cancel/i.test(result.stderr) ? 'Cancelled at the password prompt' : result.stderr.trim() || 'Failed';
-      for (const s of steps) this.set(s.id, { kind: 'failed', reason });
+      const why = /cancel/i.test(result.stderr) ? 'Cancelled at the password prompt' : result.stderr.trim() || 'Failed';
+      for (const s of steps) this.set(s.id, { kind: 'failed', reason: why });
       return;
     }
     for (const s of steps) {
+      if (this.status.get(s.id)?.kind === 'failed') continue;
       this.set(s.id, { kind: 'checking' });
       const ok = await this.check(s);
       if (!ok) this.set(s.id, { kind: 'failed', reason: 'Applied, but the check still fails' });
@@ -297,7 +403,8 @@ export class Engine {
     this.logs.set(step.id, []);
     this.set(step.id, { kind: 'running', phase: 'applying' });
     try {
-      await step.apply(this.ctx(step));
+      if (this.simulated) await this.simulateApply(step);
+      else await step.apply(this.ctx(step));
     } catch (e) {
       this.set(step.id, { kind: 'failed', reason: (e as Error).message });
       return;
@@ -305,6 +412,56 @@ export class Engine {
     this.set(step.id, { kind: 'checking' });
     const ok = await this.check(step);
     if (!ok) this.set(step.id, { kind: 'failed', reason: 'Finished, but the check still fails' });
+  }
+
+  /** Plays an apply without touching the Mac: progress, log, password, then marks it done. */
+  private async simulateApply(step: StepDef): Promise<void> {
+    const log = (l: string) => this.log(step.id, l);
+    for (const c of step.commands?.(this.choices, this.sys) ?? []) log(`[simulated] $ ${c}`);
+    if (step.password) {
+      const r = await this.simulatedPassword(`install ${step.title}`);
+      if (r.code !== 0) throw new Error(/cancel/i.test(r.stderr) ? 'Cancelled at the password prompt' : r.stderr);
+    }
+    if (step.mode === 'action') {
+      this.set(step.id, { kind: 'running', phase: 'waiting' });
+      log('[simulated] waiting for you to finish in the browser');
+      await this.pause(2500);
+    } else {
+      for (let i = 1; i <= 10; i++) {
+        this.set(step.id, { kind: 'running', phase: 'downloading', progress: i / 10 });
+        await this.pause(150);
+      }
+      this.set(step.id, { kind: 'running', phase: 'installing' });
+      await this.pause(600);
+    }
+    const fail = this.simulatedFailure(step);
+    if (fail) {
+      log(`[simulated] ${fail}`);
+      throw new Error(fail);
+    }
+    this.setOverride(step.id, 'done');
+  }
+
+  private simulatedFailure(step: StepDef): string | null {
+    const ov = this.overrides.get(step.id);
+    if (ov === 'fail') return 'Simulated failure (override: fail)';
+    if (ov === 'fail-once') {
+      this.setOverride(step.id, 'missing');
+      return 'Simulated failure (override: fail-once; retry will work)';
+    }
+    return null;
+  }
+
+  private async simulatedPassword(reason: string): Promise<{ code: number; stderr: string }> {
+    const pw = await this.askPassword(reason);
+    if (pw === null) return { code: 1, stderr: 'User canceled.' };
+    if (pw === 'wrong') return { code: 1, stderr: 'Incorrect password (simulated)' };
+    return { code: 0, stderr: '' };
+  }
+
+  private pause(ms: number): Promise<void> {
+    const t = ms * this.speed;
+    return t > 0 ? this.sys.sleep(t) : Promise.resolve();
   }
 
   private async open(id: string): Promise<void> {
@@ -320,7 +477,7 @@ export class Engine {
     }
   }
 
-  // ── password prompt (TUI / mock) ──────────────────────────────
+  // ── password prompt ───────────────────────────────────────────
 
   private askPassword(reason: string): Promise<string | null> {
     return new Promise((resolve) => {
@@ -352,11 +509,14 @@ export class Engine {
   private stepView(s: StepDef): StepView {
     return {
       id: s.id,
+      screen: s.screen,
       title: s.title,
       why: s.why,
       mode: s.mode,
-      admin: !!s.admin,
+      admin: !!s.admin || !!s.password,
       status: this.status.get(s.id) ?? { kind: 'unknown' },
+      real: this.real.get(s.id) ?? null,
+      override: this.overrides.get(s.id) ?? null,
       commands: s.commands?.(this.choices, this.sys) ?? [],
       log: this.logs.get(s.id) ?? [],
       guide: s.guide,
@@ -383,8 +543,9 @@ export class Engine {
     for (const fn of this.listeners) fn(v);
   }
 
+  /** Hybrid keeps its own progress file, so trying things never moves the real one. */
   private get statePath(): string {
-    return `${this.sys.home}/.config/maclab/state.json`;
+    return `${this.sys.home}/.config/maclab/${this.mode === 'real' ? 'state' : `${this.mode}-state`}.json`;
   }
 
   private async load(): Promise<Saved | null> {

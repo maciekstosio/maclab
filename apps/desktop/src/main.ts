@@ -1,57 +1,46 @@
 // Electron main process: owns the engine and the System; the window only renders.
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Engine, FLOW, type Intent, type ScreenId, type System } from '@maclab/core';
-import { createMock, SCENARIOS, type MockSystem } from '@maclab/mock';
-import { NodeSystem } from '@maclab/system-node';
+import { CLI_HELP, Engine, parseCli, type CliOptions, type Intent, type System } from '@maclab/core';
+import { NodeSystem, ReadOnlySystem } from '@maclab/system-node';
+import { NullSystem } from '@maclab/testing';
 
-function arg(name: string): string | undefined {
-  const argv = process.argv;
-  const i = argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (i < 0) return undefined;
-  const a = argv[i]!;
-  if (a.includes('=')) return a.slice(a.indexOf('=') + 1);
-  const next = argv[i + 1];
-  return next && !next.startsWith('--') ? next : '';
+/** User args only: drop Electron's own (app path) and debugger flags Playwright adds. */
+function userArgs(): string[] {
+  const args = process.argv.slice(app.isPackaged ? 1 : 2);
+  return args.filter((a) => !/^--(inspect|remote-debugging-port)/.test(a));
 }
 
-const mockArg = arg('mock') ?? process.env.MACLAB_MOCK;
-const scenario = mockArg !== undefined ? mockArg || 'fresh' : null;
-let sys: System;
-let mock: MockSystem | null = null;
-let engine: Engine;
-
-function createEngine(name: string | null): void {
-  engine?.stop();
-  if (name) {
-    mock = createMock(name);
-    sys = mock;
-  } else {
-    mock = null;
-    // GUI: admin steps use the native macOS password dialog.
-    sys = new NodeSystem({ admin: 'osascript' });
-  }
-  engine = new Engine(sys, { scenario: name });
-}
-
-async function boot(win: BrowserWindow, name: string | null, screen?: string): Promise<void> {
-  createEngine(name);
-  engine.subscribe((v) => {
-    if (!win.isDestroyed()) win.webContents.send('maclab:view', v);
-  });
-  mock?.onChange(() => {
-    if (!win.isDestroyed()) win.webContents.send('maclab:facts', mock?.facts);
-  });
-  await engine.start();
-  if (screen && FLOW.includes(screen as ScreenId)) await engine.dispatch({ type: 'goto', screen: screen as ScreenId });
+function systemFor(mode: CliOptions['mode']): System {
+  // GUI: admin steps use the native macOS password dialog.
+  if (mode === 'real') return new NodeSystem({ admin: 'osascript' });
+  if (mode === 'hybrid') return new ReadOnlySystem();
+  return new NullSystem();
 }
 
 app.setName('maclab');
 
 app.whenReady().then(async () => {
+  let opts: CliOptions;
+  try {
+    opts = parseCli(userArgs());
+  } catch (e) {
+    dialog.showErrorBox('maclab', `${(e as Error).message}\n\n${CLI_HELP}`);
+    app.exit(2);
+    return;
+  }
+  if (opts.help) {
+    process.stdout.write(CLI_HELP);
+    app.exit(0);
+    return;
+  }
+
+  const engine = new Engine(systemFor(opts.mode), { mode: opts.mode, overrides: opts.overrides, speed: opts.speed });
+
   const win = new BrowserWindow({
-    width: 980,
-    height: 720,
+    width: 1040,
+    height: 740,
     minWidth: 760,
     minHeight: 560,
     title: 'maclab',
@@ -78,28 +67,25 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('maclab:dispatch', (_e, intent: Intent) => engine.dispatch(intent));
   ipcMain.handle('maclab:view', () => engine.view());
-  ipcMain.handle('maclab:dev', () => (mock ? { facts: mock.facts, scenarios: Object.keys(SCENARIOS), scenario: engine.view().scenario } : null));
-  ipcMain.handle('maclab:setFact', (_e, key: string, value: unknown) => {
-    if (!mock) return;
-    mock.setFact(key as never, value as never);
-    void engine.dispatch({ type: 'refresh' });
+  engine.subscribe((v) => {
+    if (!win.isDestroyed()) win.webContents.send('maclab:view', v);
   });
-  ipcMain.handle('maclab:scenario', (_e, name: string) => boot(win, name));
 
-  await boot(win, scenario, arg('screen'));
-  await win.loadFile(join(app.getAppPath(), 'dist', 'renderer', 'index.html'));
+  await engine.start();
+  if (opts.screen) await engine.dispatch({ type: 'goto', screen: opts.screen });
+  await win.loadFile(join(app.getAppPath(), 'dist', 'renderer', 'index.html'), { query: opts.panel ? { panel: '1' } : {} });
+
   if (process.env.MACLAB_SCREENSHOT) {
     // Agents: capture the window once it has rendered, then quit.
     setTimeout(async () => {
       const img = await win.webContents.capturePage();
-      const { writeFile } = await import('node:fs/promises');
       await writeFile(process.env.MACLAB_SCREENSHOT!, img.toPNG());
       app.quit();
     }, Number(process.env.MACLAB_SCREENSHOT_DELAY ?? 1200));
   }
-});
 
-app.on('window-all-closed', () => {
-  engine?.stop();
-  app.quit();
+  app.on('window-all-closed', () => {
+    engine.stop();
+    app.quit();
+  });
 });

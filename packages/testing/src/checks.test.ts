@@ -1,0 +1,133 @@
+// Every check, run against recorded command output (fixtures/). "real" fixtures
+// came from a real Mac; "synthetic" ones are hand-written until a VM capture replaces them.
+import { describe, expect, test } from 'bun:test';
+import { ALL_STEPS, PATHS, claudePath, type Choices, type StepContext } from '@maclab/core';
+import { fixture } from './fixtures';
+import { RecordingSystem } from './systems';
+
+const HOME = '/Users/admin';
+
+/** A System answering each command from the named fixture. Key: the full command line. */
+function answering(map: Record<string, string>, existing: string[] = []): RecordingSystem {
+  return new RecordingSystem(
+    (cmd, args) => {
+      const key = [cmd, ...args].join(' ');
+      const name = map[key];
+      if (!name) return undefined;
+      const f = fixture(name);
+      return { code: f.code, stdout: f.stdout, stderr: f.stderr };
+    },
+    {},
+    existing,
+  );
+}
+
+async function check(id: string, sys: RecordingSystem, choices: Choices = { preset: 'gui-host', runner: null }) {
+  const step = ALL_STEPS.find((s) => s.id === id)!;
+  const ctx: StepContext = { sys, choices, log: () => {}, progress: () => {} };
+  return step.check(ctx);
+}
+
+const PMSET = `${PATHS.pmset} -g`;
+const FW = `${PATHS.socketfilterfw} --getglobalstate`;
+const STEALTH = `${PATHS.socketfilterfw} --getstealthmode`;
+const FDE = `${PATHS.fdesetup} status`;
+const AUTOLOGIN = `${PATHS.defaults} read /Library/Preferences/com.apple.loginwindow autoLoginUser`;
+const IDLE = `${PATHS.defaults} -currentHost read com.apple.screensaver idleTime`;
+const TS_STATUS = `${PATHS.tailscaleCli} status --json`;
+
+describe('preset checks', () => {
+  test('sleep and autorestart read real pmset output (with "sleep prevented by" noise)', async () => {
+    expect(await check('preset.sleep', answering({ [PMSET]: 'pmset-g' }))).toMatchObject({ ok: true });
+    expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g' }))).toMatchObject({ ok: true });
+    expect(await check('preset.sleep', answering({ [PMSET]: 'pmset-g.fresh' }))).toMatchObject({ ok: false });
+    expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g.fresh' }))).toMatchObject({ ok: false });
+  });
+
+  test('firewall: on, off, and stealth for the Secure preset', async () => {
+    expect(await check('preset.firewall', answering({ [FW]: 'firewall-global' }))).toEqual({ ok: true, detail: 'Firewall is on' });
+    expect(await check('preset.firewall', answering({ [FW]: 'firewall-global.off' }))).toMatchObject({ ok: false });
+    const secure = { preset: 'secure', runner: null } as const;
+    expect(await check('preset.firewall', answering({ [FW]: 'firewall-global', [STEALTH]: 'firewall-stealth' }), secure)).toMatchObject({ ok: true });
+    expect(await check('preset.firewall', answering({ [FW]: 'firewall-global', [STEALTH]: 'firewall-stealth.off' }), secure)).toMatchObject({ ok: false });
+  });
+
+  test('FileVault: GUI host wants it off, Secure wants it on', async () => {
+    expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status' }))).toEqual({ ok: false, detail: 'FileVault is on' });
+    expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status.off' }))).toEqual({ ok: true, detail: 'FileVault is off' });
+    expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status' }), { preset: 'secure', runner: null })).toMatchObject({ ok: true });
+  });
+
+  test('automatic login: missing key (real) and set to this user', async () => {
+    expect(await check('preset.autologin', answering({ [AUTOLOGIN]: 'autologin-user' }))).toEqual({ ok: false, detail: 'Automatic login is off' });
+    expect(await check('preset.autologin', answering({ [AUTOLOGIN]: 'autologin-user.set' }))).toMatchObject({ ok: true });
+  });
+
+  test('screensaver idle time: 0 (real) and never set', async () => {
+    expect(await check('preset.screensaver', answering({ [IDLE]: 'screensaver-idletime' }))).toMatchObject({ ok: true });
+    expect(await check('preset.screensaver', answering({ [IDLE]: 'screensaver-idletime.unset' }))).toMatchObject({ ok: false });
+  });
+});
+
+describe('essentials checks', () => {
+  const versions: [string, string, string][] = [
+    ['tool.homebrew', `${PATHS.brew} --version`, 'brew-version'],
+    ['tool.gh', `${PATHS.gh} --version`, 'gh-version'],
+    ['tool.mise', `${PATHS.mise} --version`, 'mise-version'],
+    ['tool.codex', `${PATHS.codex} --version`, 'codex-version'],
+    ['tool.claude', `${claudePath(HOME)} --version`, 'claude-version'],
+  ];
+  for (const [id, cmd, name] of versions) {
+    test(`${id}: installed shows the version's first line; absent is "not installed"`, async () => {
+      const r = await check(id, answering({ [cmd]: name }));
+      expect(r.ok).toBe(true);
+      expect(r.detail).toBe(fixture(name).stdout.trim().split('\n')[0]!);
+      expect(await check(id, answering({}))).toEqual({ ok: false, detail: 'not installed' });
+    });
+  }
+
+  test('Command Line Tools: path (real) or the xcode-select error', async () => {
+    expect(await check('tool.clt', answering({ [`${PATHS.xcodeSelect} -p`]: 'xcode-select-p' }))).toMatchObject({ ok: true });
+    expect(await check('tool.clt', answering({ [`${PATHS.xcodeSelect} -p`]: 'xcode-select-p.missing' }))).toEqual({ ok: false, detail: 'not installed' });
+  });
+
+  test('Tailscale: app, Homebrew CLI, or neither', async () => {
+    expect(await check('tool.tailscale', answering({}))).toEqual({ ok: false, detail: 'not installed' });
+    const app = answering({ [`${PATHS.tailscaleCli} version`]: 'brew-version' }, [PATHS.tailscaleApp]);
+    expect((await check('tool.tailscale', app)).ok).toBe(true);
+    const brew = new RecordingSystem((c) => (c === PATHS.tailscaleBrewCli ? { code: 0, stdout: '1.104.7\n', stderr: '' } : undefined), {}, [PATHS.tailscaleBrewCli]);
+    expect(await check('tool.tailscale', brew)).toEqual({ ok: true, detail: '1.104.7 (Homebrew CLI)' });
+  });
+});
+
+describe('guided and account checks', () => {
+  test('Tailscale connected / needs login / not installed', async () => {
+    const running = await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.running' }, [PATHS.tailscaleApp]));
+    expect(running).toEqual({ ok: true, detail: 'Connected as mac-mini.tailnet-0000.ts.net (100.64.0.1)' });
+    expect(await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.needslogin' }, [PATHS.tailscaleApp]))).toEqual({
+      ok: false,
+      detail: 'Waiting for you to sign in',
+    });
+    expect(await check('tailscale.connected', answering({}))).toEqual({ ok: false, detail: 'Tailscale is not installed' });
+  });
+
+  test('SSH and Screen Sharing ports (real nc output)', async () => {
+    const nc = (p: number) => `${PATHS.nc} -z -G 1 127.0.0.1 ${p}`;
+    expect(await check('remote.ssh', answering({ [nc(22)]: 'nc-22' }))).toMatchObject({ ok: true });
+    expect(await check('remote.screensharing', answering({ [nc(5900)]: 'nc-5900' }))).toMatchObject({ ok: true });
+    expect(await check('remote.ssh', new RecordingSystem(() => ({ code: 1, stdout: '', stderr: '' })))).toMatchObject({ ok: false });
+  });
+
+  test('Claude login: real logged-in JSON, logged out, not installed', async () => {
+    const cmd = `${claudePath(HOME)} auth status`;
+    expect(await check('account.claude', answering({ [cmd]: 'claude-auth-status' }))).toEqual({ ok: true, detail: 'Logged in (claude.ai)' });
+    expect(await check('account.claude', answering({ [cmd]: 'claude-auth-status.loggedout' }))).toEqual({ ok: false, detail: 'Not logged in' });
+    expect(await check('account.claude', answering({}))).toEqual({ ok: false, detail: 'Claude Code is not installed' });
+  });
+
+  test('Codex login: real "Not logged in" and logged in', async () => {
+    const cmd = `${PATHS.codex} login status`;
+    expect(await check('account.codex', answering({ [cmd]: 'codex-login-status' }))).toEqual({ ok: false, detail: 'Not logged in' });
+    expect(await check('account.codex', answering({ [cmd]: 'codex-login-status.loggedin' }))).toEqual({ ok: true, detail: 'Logged in using ChatGPT' });
+  });
+});

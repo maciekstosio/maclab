@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/codex login status",
+  "code": 0,
+  "stdout": "Logged in using ChatGPT\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

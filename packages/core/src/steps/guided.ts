@@ -8,8 +8,17 @@ export interface TailscaleStatus {
   ip: string | null;
 }
 
+/** The standalone app's CLI if the app is installed, else Homebrew's `tailscale` formula. */
+export async function tailscaleCli(ctx: StepContext): Promise<string | null> {
+  if (await ctx.sys.exists(PATHS.tailscaleApp)) return PATHS.tailscaleCli;
+  if (await ctx.sys.exists(PATHS.tailscaleBrewCli)) return PATHS.tailscaleBrewCli;
+  return null;
+}
+
 export async function tailscaleStatus(ctx: StepContext): Promise<TailscaleStatus> {
-  const r = await probe(ctx, PATHS.tailscaleCli, ['status', '--json']);
+  const cli = await tailscaleCli(ctx);
+  if (!cli) return { running: false, state: 'NotInstalled', name: null, ip: null };
+  const r = await probe(ctx, cli, ['status', '--json']);
   try {
     const j = JSON.parse(r.stdout) as {
       BackendState?: string;

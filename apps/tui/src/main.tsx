@@ -1,57 +1,26 @@
 import { render } from 'ink';
-import { Engine, FLOW, type ScreenId, type System } from '@maclab/core';
-import { createMock, SCENARIOS } from '@maclab/mock';
-import { NodeSystem } from '@maclab/system-node';
+import { CLI_HELP, Engine, parseCli, type System } from '@maclab/core';
+import { NodeSystem, ReadOnlySystem } from '@maclab/system-node';
+import { NullSystem } from '@maclab/testing';
 import { App } from './App';
 
-const HELP = `maclab — set up this Mac as a homelab / AI runner
-
-Usage: maclab [--mock[=<scenario>]] [--screen <id>] [--print]
-
-  --mock[=scenario]  fake Mac, nothing is changed. Scenarios: ${Object.keys(SCENARIOS).join(', ')}
-  --screen <id>      open a screen directly: ${FLOW.join(', ')}
-  --speed <n>        mock timing multiplier (1 = realistic, 0 = instant)
-  --print            render the current screen once and exit (for scripts and agents)
-`;
-
-function arg(name: string): string | undefined {
-  const i = process.argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (i < 0) return undefined;
-  const a = process.argv[i]!;
-  if (a.includes('=')) return a.slice(a.indexOf('=') + 1);
-  const next = process.argv[i + 1];
-  return next && !next.startsWith('--') ? next : '';
-}
-
 async function main() {
-  if (process.argv.includes('--help') || process.argv.includes('-h')) {
-    process.stdout.write(HELP);
+  const opts = parseCli(process.argv.slice(2));
+  if (opts.help) {
+    process.stdout.write(CLI_HELP);
     return;
   }
-  const mock = arg('mock');
-  const print = process.argv.includes('--print');
-  const interactive = !print && !!process.stdin.isTTY;
-  const speed = arg('speed');
+  const interactive = !opts.print && !!process.stdin.isTTY;
+  if (opts.mode !== 'test' && process.platform !== 'darwin') throw new Error('maclab runs on macOS. Use --test to try the UI elsewhere.');
 
-  let sys: System;
-  let scenario: string | null = null;
-  if (mock !== undefined) {
-    scenario = mock || 'fresh';
-    sys = createMock(scenario, speed !== undefined ? { speed: Number(speed) } : {});
-  } else {
-    if (process.platform !== 'darwin') throw new Error('maclab runs on macOS. Use --mock to try it elsewhere.');
-    sys = new NodeSystem({ admin: 'sudo' });
-  }
-
-  const engine = new Engine(sys, { scenario, pollMs: print ? 0 : 3000 });
+  // The TUI asks for the admin password itself and passes it to sudo (works over SSH).
+  const sys: System =
+    opts.mode === 'real' ? new NodeSystem({ admin: 'sudo' }) : opts.mode === 'hybrid' ? new ReadOnlySystem() : new NullSystem();
+  const engine = new Engine(sys, { mode: opts.mode, overrides: opts.overrides, speed: opts.speed, pollMs: opts.print ? 0 : undefined });
   await engine.start();
-  const screen = arg('screen') as ScreenId | undefined;
-  if (screen) {
-    if (!FLOW.includes(screen)) throw new Error(`Unknown screen "${screen}". Screens: ${FLOW.join(', ')}`);
-    await engine.dispatch({ type: 'goto', screen });
-  }
+  if (opts.screen) await engine.dispatch({ type: 'goto', screen: opts.screen });
 
-  const app = render(<App engine={engine} interactive={interactive} />, { exitOnCtrlC: false });
+  const app = render(<App engine={engine} interactive={interactive} initialPanel={opts.panel} />, { exitOnCtrlC: false });
   if (!interactive) {
     // Let checks settle, print the final frame, exit.
     await new Promise((r) => setTimeout(r, 200));

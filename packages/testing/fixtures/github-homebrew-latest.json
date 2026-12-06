@@ -1,0 +1,8 @@
+{
+  "cmd": "GET https://api.github.com/repos/Homebrew/brew/releases/latest",
+  "code": 0,
+  "stdout": "{\n  \"tag_name\": \"7.0.19\",\n  \"assets\": [\n    {\n      \"name\": \"Homebrew.pkg\",\n      \"browser_download_url\": \"https://github.com/Homebrew/brew/releases/download/7.0.19/Homebrew.pkg\"\n    }\n  ]\n}",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

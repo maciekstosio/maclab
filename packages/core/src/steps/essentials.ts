@@ -1,5 +1,6 @@
 import type { StepContext, StepDef } from '../types';
 import { PATHS, claudePath, firstLine, must, probe, run } from '../util';
+import { tailscaleCli } from './guided';
 
 async function version(ctx: StepContext, cmd: string, args = ['--version']) {
   const r = await probe(ctx, cmd, args);
@@ -18,6 +19,7 @@ export const essentialSteps: StepDef[] = [
     title: 'Xcode Command Line Tools',
     why: 'Compilers, git and headers that Homebrew and almost every developer tool need.',
     mode: 'auto',
+    password: true,
     commands: () => [
       'touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress',
       `${PATHS.softwareupdate} --list   # find "Command Line Tools for Xcode-…"`,
@@ -50,6 +52,7 @@ export const essentialSteps: StepDef[] = [
     title: 'Homebrew',
     why: 'The package manager maclab uses for the other tools, and you will for everything else.',
     mode: 'auto',
+    password: true,
     dependsOn: ['tool.clt'],
     commands: () => [
       '# latest Homebrew.pkg from github.com/Homebrew/brew/releases',
@@ -108,8 +111,10 @@ export const essentialSteps: StepDef[] = [
     dependsOn: ['tool.homebrew'],
     commands: () => [`${PATHS.brew} install --cask tailscale-app`],
     async check(ctx) {
-      if (!(await ctx.sys.exists(PATHS.tailscaleApp))) return { ok: false, detail: 'not installed' };
-      return version(ctx, PATHS.tailscaleCli, ['version']);
+      const cli = await tailscaleCli(ctx);
+      if (!cli) return { ok: false, detail: 'not installed' };
+      const v = await version(ctx, cli, ['version']);
+      return cli === PATHS.tailscaleBrewCli && v.ok ? { ok: true, detail: `${v.detail} (Homebrew CLI)` } : v;
     },
     apply: (ctx) => brewInstall(ctx, ['--cask', 'tailscale-app']),
   },

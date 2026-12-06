@@ -2,42 +2,50 @@
 
 maclab sets up a fresh Mac as a homelab / AI runner (GUI session kept, for
 macOS and mobile development). **Read [SPEC.md](SPEC.md) first** — it is the
-source of truth for flow, step model, mock mode and milestones. Update it when
+source of truth for flow, step model, modes and milestones. Update it when
 a decision changes.
 
 ## Layout
 
-- `packages/core` — pure TS engine + step catalog (no Node/browser imports).
-- `packages/mock` — fake Mac (`MockSystem`), scenarios, and the flow tests.
-- `packages/system-node` — the real `System` (child_process, fetch, fs).
+- `packages/core` — pure TS engine, step catalog, CLI parser (no Node/browser imports).
+- `packages/system-node` — `NodeSystem` (real) and `ReadOnlySystem` (hybrid).
+- `packages/testing` — `NullSystem`, `RecordingSystem`, fixtures, capture script, all tests.
 - `apps/tui` — Ink TUI. `apps/desktop` — Electron main/preload/renderer.
 
 Stack: TypeScript, Electron + React + Ink. Bun is the dev toolchain (`bun install`).
 
-## Mock mode — use it while developing
+## Develop in hybrid or test mode
 
 Never run real setup steps (sudo, installs, System Settings changes) on the
-development Mac. Use mock mode:
+development Mac.
+
+- `--hybrid`: real read-only checks of this Mac, simulated applies.
+- `--test`: nothing on the Mac is read or changed; every step reads its override.
+- Overrides: `--as fresh|partial|done|flaky`, `--override tool.gh=fail-once`
+  (`done|missing|fail|fail-once`), or the Overrides panel (`--panel`, GUI
+  "Show overrides", TUI `o`).
 
 ```sh
-bun test packages                                        # engine flow tests
-bun run tui:mock                                         # TUI, scenario fresh
-bun apps/tui/src/main.tsx --mock=flaky --screen essentials --print   # one frame, for agents
-bun run gui:mock                                         # Electron GUI, mock
-bun run gui:web                                          # GUI in a browser, ?mock=<scenario>&screen=<id>
-bun --cwd apps/desktop scripts/drive.ts                  # click through the GUI, screenshots in apps/desktop/.shots
-MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --mock=done --screen connect
+bun test packages                                         # all tests
+bun run tui:hybrid                                        # TUI, real checks
+bun apps/tui/src/main.tsx --test --as flaky --screen essentials --print   # one frame, for agents
+bun run gui:hybrid -- --panel                             # Electron GUI with overrides panel
+bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI, screenshots in apps/desktop/.shots
+MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
+bun run capture --label <name>                            # record read-only command output as fixtures
 ```
 
-Scenarios: fresh, partial, done, flaky, secure, offline. Real mode (`bun run tui`,
-`bun run gui`) only *checks* until you press Apply / Set up / a step button —
-don't press them on the dev Mac.
+Real mode (`bun run tui`, `bun run gui`) only *checks* until you press Apply /
+Set up / a step button — don't press them on the dev Mac.
 
 ## Rules
 
 - All logic that touches the Mac goes through the `System` interface; steps use
   absolute command paths (`PATHS` in `packages/core/src/util.ts`).
-- When a step runs a new command, teach `MockSystem.run` that command too, and
-  cover it in `packages/mock/src/flow.test.ts`.
+- When a step's check runs a new command, add it to `isReadOnlyCommand` (only if
+  it truly changes nothing), capture a fixture for it, and cover it in
+  `checks.test.ts`. When a step's apply changes, update `apply.test.ts`.
+- Fixtures come from real Macs and must be redacted: review every captured file
+  for names, emails, hostnames, IPs, tokens before committing.
 - `packages/core` must stay free of Node and DOM imports.
 - Run `bun test packages` and `bun run typecheck` before committing.

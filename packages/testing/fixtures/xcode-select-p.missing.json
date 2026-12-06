@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/xcode-select -p",
+  "code": 2,
+  "stdout": "",
+  "stderr": "xcode-select: error: unable to get active developer directory, use `sudo xcode-select --switch path/to/Xcode.app` to toggle between command line tools and developer tools.\n",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

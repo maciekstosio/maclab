@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/sbin/softwareupdate --list",
+  "code": 0,
+  "stdout": "Software Update Tool\n\nFinding available software\n",
+  "stderr": "No new software available.\n",
+  "source": "real",
+  "macos": "27.2.1"
+}

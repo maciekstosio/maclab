@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/nc -z -G 1 127.0.0.1 5900",
+  "code": 0,
+  "stdout": "",
+  "stderr": "Connection to 127.0.0.1 port 5900 [tcp/rfb] succeeded!\n",
+  "source": "real",
+  "macos": "27.2.1"
+}

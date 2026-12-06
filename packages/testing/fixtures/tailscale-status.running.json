@@ -1,0 +1,8 @@
+{
+  "cmd": "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json",
+  "code": 0,
+  "stdout": "{\"BackendState\": \"Running\", \"Self\": {\"DNSName\": \"mac-mini.tailnet-0000.ts.net.\", \"TailscaleIPs\": [\"100.64.0.1\", \"fd7a:115c:a1e0::1\"]}}",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

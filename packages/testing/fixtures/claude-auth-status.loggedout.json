@@ -1,0 +1,8 @@
+{
+  "cmd": "/Users/admin/.local/bin/claude auth status",
+  "code": 1,
+  "stdout": "{\n  \"loggedIn\": false,\n  \"authMethod\": \"none\"\n}",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

@@ -7,6 +7,7 @@ import {
   SCREEN_TITLES,
   SCREEN_WHY,
   type Engine,
+  type Override,
   type PresetId,
   type RunnerId,
   type StepStatus,
@@ -104,13 +105,15 @@ function Choice<T extends string>(props: {
   );
 }
 
-export function App({ engine, interactive }: { engine: Engine; interactive: boolean }) {
+export function App({ engine, interactive, initialPanel = false }: { engine: Engine; interactive: boolean; initialPanel?: boolean }) {
   const v = useEngine(engine);
   const { exit } = useApp();
   const [sel, setSel] = useState(0);
   const [choice, setChoice] = useState(0);
   const [showCmds, setShowCmds] = useState(false);
   const [pw, setPw] = useState('');
+  const [panel, setPanel] = useState(initialPanel);
+  const [psel, setPsel] = useState(0);
   const anyRunning = v.steps.some((s) => s.status.kind === 'running' || s.status.kind === 'checking');
   const spin = useSpinner(anyRunning && interactive);
   const selected = v.steps[Math.min(sel, v.steps.length - 1)];
@@ -141,6 +144,21 @@ export function App({ engine, interactive }: { engine: Engine; interactive: bool
       if (input === 'q' || (key.ctrl && input === 'c')) {
         engine.stop();
         exit();
+        return;
+      }
+      if (input === 'o' && v.mode !== 'real') {
+        setPanel((p) => !p);
+        return;
+      }
+      if (panel) {
+        const row = v.allSteps[psel];
+        if (key.upArrow) setPsel((i) => Math.max(0, i - 1));
+        else if (key.downArrow) setPsel((i) => Math.min(v.allSteps.length - 1, i + 1));
+        else if ((key.leftArrow || key.rightArrow) && row) dispatch({ type: 'override', id: row.id, value: cycle(row.override, key.rightArrow ? 1 : -1) });
+        else if (input === 'f') dispatch({ type: 'overrideAll', value: 'missing' });
+        else if (input === 'x') dispatch({ type: 'overrideAll', value: null });
+        else if (input === 'd') dispatch({ type: 'overrideAll', value: 'done' });
+        else if (key.escape) setPanel(false);
         return;
       }
       if (choiceScreen && /^[1-9]$/.test(input)) {
@@ -185,9 +203,10 @@ export function App({ engine, interactive }: { engine: Engine; interactive: bool
           <Text dimColor>  {idx + 1}/{v.flow.length} </Text>
           <Text bold>{SCREEN_TITLES[v.screen]}</Text>
         </Text>
-        {v.mode === 'mock' && (
+        {v.mode !== 'real' && (
           <Text backgroundColor="yellow" color="black">
-            {' '}MOCK{v.scenario ? `: ${v.scenario}` : ''} — nothing on this Mac is changed{' '}
+            {' '}
+            {v.mode === 'hybrid' ? 'HYBRID — real checks, changes are simulated' : 'TEST — nothing on this Mac is read or changed'}{' '}
           </Text>
         )}
       </Box>
@@ -267,10 +286,11 @@ export function App({ engine, interactive }: { engine: Engine; interactive: bool
             Password: {'•'.repeat(pw.length)}
             <Text color="cyan">▌</Text>
           </Text>
-          <Text dimColor>enter: confirm · esc: cancel{v.mode === 'mock' ? ' · mock: any password works, "wrong" fails' : ''}</Text>
+          <Text dimColor>enter: confirm · esc: cancel{v.mode !== 'real' ? ' · simulated: any password works, "wrong" fails' : ''}</Text>
         </Box>
       )}
       {v.message && <Text color="yellow">{v.message}</Text>}
+      {panel && <OverridePanel v={v} sel={psel} />}
 
       <Box marginTop={1}>
         <Text dimColor>
@@ -283,6 +303,7 @@ export function App({ engine, interactive }: { engine: Engine; interactive: bool
             idx > 0 ? 'b: back' : null,
             v.canSkip ? 's: skip' : null,
             v.canNext ? 'n: next' : null,
+            v.mode !== 'real' ? `o: ${panel ? 'close ' : ''}overrides` : null,
             'q: quit',
           ]
             .filter(Boolean)
@@ -328,6 +349,31 @@ function Connect({ v }: { v: ViewState }) {
       {v.choices.preset === 'secure' && (
         <Text color="yellow">⚠ After a power cut this Mac is unreachable until FileVault is unlocked.</Text>
       )}
+    </Box>
+  );
+}
+
+const CYCLE: (Override | null)[] = [null, 'missing', 'done', 'fail', 'fail-once'];
+function cycle(cur: Override | null, d: number): Override | null {
+  const i = CYCLE.indexOf(cur);
+  return CYCLE[(i + d + CYCLE.length) % CYCLE.length]!;
+}
+
+function OverridePanel({ v, sel }: { v: ViewState; sel: number }) {
+  return (
+    <Box flexDirection="column" marginTop={1} borderStyle="double" borderColor="magenta" paddingX={1}>
+      <Text bold>Overrides {v.mode === 'hybrid' ? '(left: what this Mac really says)' : ''}</Text>
+      {v.allSteps.map((s, i) => (
+        <Box key={s.id}>
+          <Text color={i === sel ? 'magenta' : undefined}>{i === sel ? '❯ ' : '  '}</Text>
+          <Text>{s.title.padEnd(26)}</Text>
+          <Text color={s.real ? (s.real.ok ? 'green' : 'yellow') : 'gray'}>
+            {(s.real ? `${s.real.ok ? '✔' : '○'} ${s.real.detail}` : '—').slice(0, 30).padEnd(32)}
+          </Text>
+          <Text color={s.override ? 'magenta' : 'gray'} wrap="truncate">{`◂ ${s.override ?? 'real'} ▸`}</Text>
+        </Box>
+      ))}
+      <Text dimColor>↑↓ select · ←→ change · f: pretend fresh · d: all done · x: all real · esc/o: close</Text>
     </Box>
   );
 }

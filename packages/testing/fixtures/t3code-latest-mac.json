@@ -1,0 +1,8 @@
+{
+  "cmd": "GET https://github.com/pingdotgg/t3code/releases/latest/download/latest-mac.yml",
+  "code": 0,
+  "stdout": "version: '0.1.14'\nfiles:\n  - url: T3-Code-0.1.14-arm64.zip\n    sha512: nw/I3DoH+G8cPEvb1PalreMH/Dw9tQe6dHaW8xQfXLnbQKMJlU1MUCBPXx1zrGhTpBgj3FC4KTLvnJPaJD+5nQ==\n    size: 227942890\n  - url: T3-Code-0.1.14-arm64.dmg\n    sha512: lTpkD8Ug58+Z3tlUX/tbwFeGifCs4R2+2omA0XoeuwGi0KQdzUVQvdNd2k45aqZrfRJCbgcVVy/wcS/pVLh60g==\n    size: 235875887\n  - url: T3-Code-0.1.14-x64.zip\n    sha512: 1D36Q6/NoST0nomOBvYrLVF2Ka275vsAhg2vzX/eiqNfujvTtr13ZnVZ1oav5YLVfcspPOQNEHCkF02IVtXxNQ==\n    size: 236299469\n  - url: T3-Code-0.1.14-x64.dmg\n    sha512: jKRSWQu2x+5JB+guZ3Iix0w0Z2b94RXGZ/vCXlpghPurwaA7r6tptD6NO2Ak/1SVOfAJU7mRdPg7lpRnrPROWA==\n    size: 244194374\nreleaseDate: '2026-12-05T20:29:56.843Z'\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

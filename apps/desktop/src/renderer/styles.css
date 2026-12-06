@@ -560,9 +560,9 @@ pre {
   margin-top: 10px;
 }
 
-/* mock controls */
+/* override panel */
 .dev {
-  width: 230px;
+  width: 320px;
   border-left: 1px solid var(--border);
   background: var(--sidebar);
   padding: 44px 14px 14px;
@@ -581,4 +581,56 @@ pre {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+.dev-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+}
+.dev-actions button {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+.ov-group h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 12px 0 4px;
+}
+.ov-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ov-row.overridden {
+  background: var(--banner-bg);
+}
+.ov-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ov-real {
+  font-size: 10.5px;
+  color: var(--warn);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-real.ok {
+  color: var(--ok);
+}
+.ov-row select {
+  font: inherit;
+  font-size: 11px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
 }

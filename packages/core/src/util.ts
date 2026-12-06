@@ -7,6 +7,8 @@ export const PATHS = {
   codex: '/opt/homebrew/bin/codex',
   tailscaleApp: '/Applications/Tailscale.app',
   tailscaleCli: '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+  /** The open-source CLI/daemon from `brew install tailscale` (also valid). */
+  tailscaleBrewCli: '/opt/homebrew/bin/tailscale',
   pmset: '/usr/bin/pmset',
   socketfilterfw: '/usr/libexec/ApplicationFirewall/socketfilterfw',
   defaults: '/usr/bin/defaults',
@@ -80,4 +82,48 @@ export function parseLatestMacYml(text: string): { version: string; files: { url
   }
   if (cur?.url) files.push({ url: cur.url, sha512: cur.sha512 ?? '', size: cur.size ?? 0 });
   return { version, files };
+}
+
+/**
+ * The commands hybrid mode may run: the read-only queries the checks use, plus
+ * opening an app. Everything else is refused by ReadOnlySystem. Keep this list
+ * exact (whole argument lists), so nothing that writes can slip through.
+ */
+export function isReadOnlyCommand(cmd: string, args: string[], home: string): boolean {
+  const a = args.join(' ');
+  const version = ['--version'];
+  switch (cmd) {
+    case PATHS.pmset:
+      return a === '-g';
+    case PATHS.socketfilterfw:
+      return a === '--getglobalstate' || a === '--getstealthmode';
+    case PATHS.defaults:
+      return (
+        a === '-currentHost read com.apple.screensaver idleTime' ||
+        a === 'read /Library/Preferences/com.apple.loginwindow autoLoginUser'
+      );
+    case PATHS.fdesetup:
+      return a === 'status';
+    case PATHS.xcodeSelect:
+      return a === '-p';
+    case PATHS.brew:
+    case PATHS.gh:
+    case PATHS.mise:
+      return a === version.join(' ');
+    case PATHS.codex:
+      return a === '--version' || a === 'login status';
+    case claudePath(home):
+      return a === '--version' || a === 'auth status';
+    case PATHS.tailscaleCli:
+    case PATHS.tailscaleBrewCli:
+      return a === 'version' || a === 'status --json';
+    case PATHS.nc:
+      return /^-z -G 1 127\.0\.0\.1 \d+$/.test(a);
+    case PATHS.id:
+      return a === '-u';
+    case '/usr/bin/open':
+      return args.length === 2 && args[0] === '-a' && /^[\w .-]+$/.test(args[1]!);
+    default:
+      return false;
+  }
 }

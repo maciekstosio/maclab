@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults -currentHost read com.apple.screensaver idleTime",
+  "code": 1,
+  "stdout": "",
+  "stderr": "Error: Could not find key 'idleTime' in domain 'com.apple.screensaver'.\n",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

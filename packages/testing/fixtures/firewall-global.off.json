@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate",
+  "code": 0,
+  "stdout": "Firewall is disabled. (State = 0)\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: replace with a real capture (e.g. from the fresh VM)."
+}

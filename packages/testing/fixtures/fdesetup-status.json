@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/fdesetup status",
+  "code": 0,
+  "stdout": "FileVault is On.\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

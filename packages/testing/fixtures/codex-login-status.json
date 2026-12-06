@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/codex login status",
+  "code": 1,
+  "stdout": "",
+  "stderr": "Not logged in\n",
+  "source": "real",
+  "macos": "27.2.1"
+}

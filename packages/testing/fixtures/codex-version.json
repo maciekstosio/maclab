@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/codex --version",
+  "code": 0,
+  "stdout": "codex-cli 0.172.0\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

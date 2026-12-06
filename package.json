@@ -2,15 +2,20 @@
   "name": "maclab-workspace",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "test": "bun test packages",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "tui": "bun apps/tui/src/main.tsx",
-    "tui:mock": "bun apps/tui/src/main.tsx --mock",
+    "tui:hybrid": "bun apps/tui/src/main.tsx --hybrid",
+    "tui:test": "bun apps/tui/src/main.tsx --test",
     "gui": "bun run --cwd apps/desktop start",
-    "gui:mock": "bun run --cwd apps/desktop start:mock",
-    "gui:web": "bun run --cwd apps/desktop web"
+    "gui:hybrid": "bun run --cwd apps/desktop start -- --hybrid",
+    "gui:test": "bun run --cwd apps/desktop start -- --test",
+    "capture": "bun packages/testing/scripts/capture.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

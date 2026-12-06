@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser",
+  "code": 1,
+  "stdout": "",
+  "stderr": "Error: Could not find key 'autoLoginUser' in domain 'com.apple.loginwindow'.\n",
+  "source": "real",
+  "macos": "27.2.1"
+}
