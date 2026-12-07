@@ -211,7 +211,7 @@ function Steps({ v }: { v: ViewState }) {
   return (
     <div className="steps">
       <div className="steps-head">
-        <span className="muted">{v.steps.filter((s) => s.status.kind === 'done').length} of {v.steps.length} done</span>
+        <span className="muted" data-testid="steps-summary">{summary(v)}</span>
         <span className="spacer" />
         <label className="toggle">
           <input type="checkbox" checked={cmds} onChange={(e) => setCmds(e.target.checked)} /> Show commands
@@ -237,18 +237,20 @@ function Steps({ v }: { v: ViewState }) {
 function StepRow({ s, open, cmds, busy, onToggle }: { s: StepView; open: boolean; cmds: boolean; busy: boolean; onToggle(): void }) {
   const st = s.status;
   const done = st.kind === 'done';
+  const na = st.kind === 'done' && !!st.unavailable;
   return (
-    <li className={`step ${st.kind}`} data-testid={`step-${s.id}`}>
+    <li className={`step ${na ? 'unavailable' : st.kind}`} data-testid={`step-${s.id}`}>
       <div className="step-row">
         <StatusIcon s={st} />
         <button type="button" className="step-title" onClick={onToggle} aria-expanded={open}>
-          <strong>{s.title}</strong>
-          {s.mode === 'guided' && <span className="tag">you do this</span>}
-          {s.admin && <span className="tag">password</span>}
-          <span className="detail" title={done ? `Done — ${st.detail}` : undefined}>
-            {statusText(st)}
+          <span className="step-name">
+            <strong>{s.title}</strong>
+            {s.mode === 'guided' && <span className="tag">you do this</span>}
+            {s.mode === 'auto' && s.admin && s.screen !== 'preset' && <span className="tag">asks for password</span>}
           </span>
+          <StateLine s={s} />
         </button>
+        <span className={`pill ${pillKind(s)}`}>{pillText(s)}</span>
         <StepAction s={s} busy={busy} />
       </div>
       {st.kind === 'running' && st.progress !== undefined && (
@@ -303,8 +305,71 @@ function StepAction({ s, busy }: { s: StepView; busy: boolean }) {
 }
 
 function StatusIcon({ s }: { s: StepStatus }) {
-  const label = { done: 'Done', failed: 'Failed', missing: 'Not done', running: 'Working', checking: 'Checking', queued: 'Queued', unknown: 'Unknown' }[s.kind];
-  return <span className={`icon ${s.kind}`} role="img" aria-label={label} />;
+  const na = s.kind === 'done' && s.unavailable;
+  const label = na ? 'Not available' : { done: 'Done', failed: 'Failed', missing: 'To do', running: 'Working', checking: 'Checking', queued: 'Queued', unknown: 'Unknown' }[s.kind];
+  return <span className={`icon ${na ? 'unavailable' : s.kind}`} role="img" aria-label={label} />;
+}
+
+/** Second line of a step: what the Mac is like now, and what it will be after. */
+function StateLine({ s }: { s: StepView }) {
+  const st = s.status;
+  if (st.kind === 'done' && st.unavailable) return <span className="state">This Mac doesn't have this setting. Nothing to do.</span>;
+  if (st.kind === 'done') return <span className="state">{st.detail}</span>;
+  if (st.kind === 'failed') return <span className="state bad">{st.reason}</span>;
+  if (st.kind === 'running' || st.kind === 'queued' || st.kind === 'checking') return <span className="state">{statusText(st)}</span>;
+  const now = st.kind === 'missing' ? st.detail : undefined;
+  return (
+    <span className="state">
+      {now && (
+        <>
+          <span className="label">Now</span> {now}
+        </>
+      )}
+      {now && s.goal && <span className="arrow" aria-hidden>→</span>}
+      {s.goal && (
+        <>
+          <span className="label">{now ? 'After' : 'Goal'}</span> {s.goal}
+        </>
+      )}
+    </span>
+  );
+}
+
+function pillKind(s: StepView): string {
+  const st = s.status;
+  if (st.kind === 'done') return st.unavailable ? 'muted' : 'ok';
+  if (st.kind === 'failed') return 'bad';
+  if (st.kind === 'running' || st.kind === 'queued' || st.kind === 'checking') return 'busy';
+  return 'todo';
+}
+
+function pillText(s: StepView): string {
+  const st = s.status;
+  if (st.kind === 'done') return st.unavailable ? 'Not available' : 'Done';
+  if (st.kind === 'failed') return 'Failed';
+  if (st.kind === 'running') return 'Working';
+  if (st.kind === 'queued') return 'Queued';
+  if (st.kind === 'checking' || st.kind === 'unknown') return 'Checking';
+  return s.mode === 'guided' ? 'Your turn' : s.mode === 'action' ? 'To do' : s.screen === 'preset' ? 'To change' : 'To install';
+}
+
+/** "3 to change · 2 already done · 1 not available" (+ the password note on the preset screen). */
+function summary(v: ViewState): string {
+  const na = v.steps.filter((s) => s.status.kind === 'done' && s.status.unavailable).length;
+  const done = v.steps.filter((s) => s.status.kind === 'done').length - na;
+  const open = v.steps.filter((s) => s.status.kind !== 'done');
+  const mine = open.filter((s) => s.mode !== 'auto').length;
+  const auto = open.length - mine;
+  const verb = v.screen === 'preset' ? 'to change' : 'to install';
+  const parts = [
+    auto ? `${auto} ${verb}` : null,
+    mine ? `${mine} for you` : null,
+    open.length === 0 ? 'All done' : done ? `${done} already done` : null,
+    na ? `${na} not available` : null,
+  ];
+  const admin = v.steps.some((s) => s.admin && s.mode === 'auto' && s.status.kind !== 'done');
+  if (v.screen === 'preset' && admin) parts.push('Apply asks for your password once');
+  return parts.filter(Boolean).join(' · ');
 }
 
 function statusText(s: StepStatus): string {
@@ -332,7 +397,9 @@ function Footer({ v }: { v: ViewState }) {
   const idx = v.flow.indexOf(v.screen);
   const visible = (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner);
   const pending = visible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done');
-  const applyLabel = v.screen === 'preset' ? 'Apply' : v.screen === 'runner' ? 'Get it' : 'Set up all';
+  const autoTodo = v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done').length;
+  const applyLabel =
+    v.screen === 'preset' ? `Apply ${autoTodo} change${autoTodo === 1 ? '' : 's'}` : v.screen === 'runner' ? 'Get it' : `Install ${autoTodo}`;
   return (
     <footer className="footer">
       {v.message && <span className="message">{v.message}</span>}
