@@ -1,0 +1,9 @@
+{
+  "cmd": "/opt/homebrew/bin/mise ls --installed --json uv",
+  "code": 0,
+  "stdout": "[]\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "Not installed with mise: an empty list, exit 0."
+}

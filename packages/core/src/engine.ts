@@ -3,6 +3,7 @@ import { accountSteps, runnerSteps } from './steps/runner';
 import { essentialSteps } from './steps/essentials';
 import { guidedSteps, tailscaleStatus } from './steps/guided';
 import { presetSteps } from './steps/preset';
+import { packageSteps } from './steps/packages';
 import { doctorSteps } from './steps/doctor';
 import { updateSteps } from './steps/updates';
 import type {
@@ -34,6 +35,7 @@ export const ALL_STEPS: StepDef[] = [
   ...runnerSteps,
   ...accountSteps,
   ...doctorSteps,
+  ...packageSteps,
   ...updateSteps,
 ];
 
@@ -72,7 +74,7 @@ export function dependencyOrder(steps: StepDef[]): StepDef[] {
 /** Needs administrator rights: admin batches, password installs and Homebrew. */
 export const needsAdmin = (s: StepDef) => !!s.admin || !!s.password || !!s.brew;
 
-const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null, loginAs: null, agentName: null };
+const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null, loginAs: null, agentName: null, packagesOff: null };
 
 /** Who is logged in is informational: it always reads as fine, so every set has it done. */
 const ALWAYS_DONE = ['doctor.sessions'];
@@ -310,6 +312,16 @@ export class Engine {
         await this.checkScreen();
         return;
       }
+      case 'togglePackage': {
+        if (this.busy || !this.steps.some((s) => s.id === intent.id && s.screen === 'packages')) return;
+        const off = new Set(this.choices.packagesOff ?? []);
+        if (off.has(intent.id)) off.delete(intent.id);
+        else off.add(intent.id);
+        this.choices.packagesOff = off.size ? [...off] : null;
+        await this.save();
+        this.emit();
+        return;
+      }
       case 'choose': {
         if (this.busy) return;
         const step = this.steps.find((s) => s.id === intent.id);
@@ -501,7 +513,7 @@ export class Engine {
 
   private async applyAll(): Promise<void> {
     await this.guard(async () => {
-      const steps = this.screenSteps(this.screen).filter((s) => s.mode === 'auto' && !this.managed(s));
+      const steps = this.screenSteps(this.screen).filter((s) => s.mode === 'auto' && !this.managed(s) && this.selected(s) !== false);
       const todo = dependencyOrder(steps.filter((s) => this.status.get(s.id)?.kind !== 'done'));
       for (const s of todo) this.set(s.id, { kind: 'queued' });
 
@@ -759,7 +771,14 @@ export class Engine {
       guide: s.guide,
       actionLabel: s.actionLabel,
       choice: s.choice?.(this.choices, this.sys, this.role) ?? null,
+      group: s.group ?? null,
+      selected: this.selected(s),
     };
+  }
+
+  /** Packages: ticked unless unticked (everything starts ticked). null: not a package. */
+  private selected(s: StepDef): boolean | null {
+    return s.screen === 'packages' ? !(this.choices.packagesOff ?? []).includes(s.id) : null;
   }
 
   private set(id: string, st: StepStatus): void {

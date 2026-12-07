@@ -32,7 +32,7 @@ bun test packages                                         # all tests
 bun run tui:hybrid                                        # TUI, real checks
 bun apps/tui/src/main.tsx --test --as flaky --screen essentials --print   # one frame, for agents
 bun apps/tui/src/main.tsx --test --role standard --screen essentials --print   # a standard user's view
-bun apps/tui/src/main.tsx --test --as partial --screen doctor --print   # the dashboard (doctor, updates)
+bun apps/tui/src/main.tsx --test --as partial --screen doctor --print   # the dashboard (doctor, packages, updates)
 bun run gui:hybrid -- --panel                             # Electron GUI with overrides panel
 bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI (wizard, Doctor, Updates), screenshots in apps/desktop/.shots
 bun --cwd apps/desktop scripts/tray-icon.ts               # redraw the menu bar icon (assets/trayTemplate*.png)
@@ -47,7 +47,8 @@ bun run pr-shots <pr> <files…>                            # publish screenshot
 Real mode (`bun run tui`, `bun run gui`) only *checks* until you press Apply /
 Set up / Fix / Upgrade all / a step button — don't press them on the dev Mac.
 After the wizard's Finish, maclab opens on the Doctor (`setupDone` in state.json).
-TUI keys: `d` Doctor, `p` Updates, `w` back to the wizard, `a` apply / fix all.
+TUI keys: `d` Doctor, `k` Packages, `p` Updates, `w` back to the wizard, `a` apply / fix all /
+install selected, space ticks a package. `--override` takes one `id=value` per flag.
 The GUI lives in the menu bar: closing the window hides it; quit from the icon's menu.
 
 ## Rules

@@ -105,11 +105,24 @@ function primaryAction(step: StepView, dashboard: boolean): string | null {
   if (step.mode === 'info') return null;
   if (step.mode === 'guided') return step.guide?.openLabel ?? 'open';
   if (step.mode === 'action') return step.actionLabel ?? 'run';
+  if (step.selected !== null) return 'install';
   return dashboard ? 'fix' : 'set up';
 }
 
+/** The heading a row is listed under: the Doctor groups by where a step comes from, Packages by kind of work. */
+const groupOf = (v: ViewState, s: StepView): string | null => (v.screen === 'doctor' ? (DOCTOR_GROUPS[s.screen] ?? null) : s.group);
+
+/** Packages still to install: ticked, not installed, not managed by admin. */
+const toInstall = (v: ViewState) => v.steps.filter((s) => s.selected && s.status.kind !== 'done' && !s.managed);
+
 /** Doctor: "All good" / "2 need attention · 1 managed by admin". Updates: "Everything up to date" / "2 have updates". */
 function dashboardSummary(v: ViewState): string {
+  if (v.screen === 'packages') {
+    const installed = v.steps.filter((s) => s.status.kind === 'done').length;
+    const todo = toInstall(v).length;
+    const managed = v.steps.filter((s) => s.managed && s.selected && s.status.kind !== 'done').length;
+    return [`${installed} installed`, todo ? `${todo} to install` : null, managed ? `${managed} managed by admin` : null].filter(Boolean).join(' · ');
+  }
   const open = v.steps.filter((s) => s.status.kind === 'missing' || s.status.kind === 'failed');
   const managed = open.filter((s) => s.managed).length;
   const mine = open.length - managed;
@@ -285,6 +298,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       else if (input === 'u' && managedHere) dispatch({ type: 'unlock' });
       else if (input === 'd') dispatch({ type: 'goto', screen: 'doctor' });
       else if (input === 'p') dispatch({ type: 'goto', screen: 'updates' });
+      else if (input === 'k') dispatch({ type: 'goto', screen: 'packages' });
+      else if (input === ' ' && selected?.selected != null && selected.status.kind !== 'done') dispatch({ type: 'togglePackage', id: selected.id });
       else if (input === 'w' && !v.flow.includes(v.screen)) dispatch({ type: 'goto', screen: v.flow[0]! });
       else if (input === 'm' && v.managedScreens.length) {
         // Standard user: step through the machine-wide screens, then back into the wizard.
@@ -299,9 +314,9 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
   const idx = v.flow.indexOf(v.screen);
   const stepsVisible =
     (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner) && (v.screen !== 'agent' || v.choices.agent === 'create');
-  const hasAuto = stepsVisible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed);
+  const hasAuto = stepsVisible && (v.screen === 'packages' ? toInstall(v).length > 0 : v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed));
   const applyLabel =
-    v.screen === 'preset' ? 'apply' : v.screen === 'runner' ? 'get it' : v.screen === 'agent' ? 'create account' : v.screen === 'doctor' ? 'fix all' : 'set up all';
+    v.screen === 'preset' ? 'apply' : v.screen === 'runner' ? 'get it' : v.screen === 'agent' ? 'create account' : v.screen === 'doctor' ? 'fix all' : v.screen === 'packages' ? 'install selected' : 'set up all';
   const agentHandoff = v.role === 'admin' && v.choices.agent === 'create';
 
   return (
@@ -374,16 +389,22 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
         <Box flexDirection="column" marginTop={1}>
           {v.steps.map((s, i) => (
             <Box key={s.id} flexDirection="column">
-              {v.screen === 'doctor' && (i === 0 || DOCTOR_GROUPS[s.screen] !== DOCTOR_GROUPS[v.steps[i - 1]!.screen]) ? (
+              {groupOf(v, s) && (i === 0 || groupOf(v, s) !== groupOf(v, v.steps[i - 1]!)) ? (
                 <Text dimColor bold>
                   {'  '}
-                  {DOCTOR_GROUPS[s.screen]}
+                  {groupOf(v, s)}
                 </Text>
               ) : null}
               <Box>
                 <Box flexShrink={0}>
                   <Text color={i === sel ? 'cyan' : undefined}>{i === sel ? '❯ ' : '  '}</Text>
-                  <StatusIcon s={s.status} spin={spin} dashboard={dashboard} />
+                  {s.selected !== null && s.status.kind === 'missing' ? (
+                    <Text color={s.selected ? 'cyan' : undefined} dimColor={!s.selected}>
+                      {s.selected ? '☑' : '☐'}
+                    </Text>
+                  ) : (
+                    <StatusIcon s={s.status} spin={spin} dashboard={dashboard} />
+                  )}
                   <Text dimColor={s.status.kind === 'done' || s.managed}> {s.title.padEnd(28)} </Text>
                 </Box>
                 <Box flexShrink={1}>
@@ -504,6 +525,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
             v.canNext ? (v.screen === 'ready' ? 'n: finish' : 'n: next') : null,
             v.screen !== 'doctor' ? 'd: doctor' : null,
             v.screen !== 'updates' ? 'p: updates' : null,
+            v.screen !== 'packages' ? 'k: packages' : null,
+            v.screen === 'packages' ? 'space: tick' : null,
             !v.flow.includes(v.screen) ? 'w: setup' : null,
             v.mode !== 'real' ? `o: ${panel ? 'close ' : ''}overrides` : null,
             v.logDir ? 'l: logs' : null,

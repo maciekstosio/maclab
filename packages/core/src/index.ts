@@ -7,6 +7,7 @@ export { presetSteps } from './steps/preset';
 export { essentialSteps, latestCltLabel, brewAsOwnerScript, type BrewSubcommand } from './steps/essentials';
 export { doctorSteps, parseWho, describeSessions, parseDf, MIN_FREE_BYTES } from './steps/doctor';
 export { updateSteps, parseBrewOutdated, parseMiseOutdated } from './steps/updates';
+export { packageSteps, PACKAGES, PACKAGE_GROUPS, parseMiseInstalled, type PackageDef, type PackageGroup } from './steps/packages';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
 export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
@@ -24,6 +25,7 @@ export const SCREEN_TITLES: Record<import('./types').ScreenId, string> = {
   connect: 'How to connect',
   ready: 'Ready',
   doctor: 'Doctor',
+  packages: 'Packages',
   updates: 'Updates',
 };
 
@@ -49,6 +51,7 @@ export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
   connect: 'Pair your phone (and optionally your laptop) with the runner on this Mac.',
   ready: 'This Mac is set up. Run maclab again any time: finished steps show as done.',
   doctor: 'Is this Mac still as setup left it, and how is it doing right now. Fix what maclab can fix from here.',
+  packages: 'Tools by kind of work. Tick what you want and install it; everything starts ticked. maclab never uninstalls anything.',
   updates: 'What has updates waiting. Nothing updates by itself: each one runs when you press its button.',
 };
 
