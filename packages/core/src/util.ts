@@ -80,6 +80,23 @@ export function accountNameError(name: string, me: string): string | null {
  */
 export const MISE_AS_ROOT = 'export HOME=/var/root/.maclab-mise MISE_SYSTEM_PACKAGES_SUDO=false MISE_YES=1\nmkdir -p "$HOME"';
 
+/**
+ * Adds `tool = "version"` under [tools] in /etc/mise/config.toml (created if
+ * missing), unless the tool is already there; the rest of the file is kept.
+ * Not `mise config set --system`: it refuses the untrusted system config, even
+ * with MISE_TRUSTED_CONFIG_PATHS (seen in the VM). Readers need no trust.
+ */
+export function miseSystemConfigScript(tool: string, version: string): string {
+  const f = PATHS.miseSystemConfig;
+  return [
+    `mkdir -p ${f.slice(0, f.lastIndexOf('/'))} && touch ${f}`,
+    `if ! grep -qE '^${tool} *=' ${f}; then`,
+    `  awk -v line='${tool} = "${version}"' '{ print } /^\\[tools\\]/ && !done { print line; done = 1 } END { if (!done) { print "[tools]"; print line } }' ${f} > ${f}.maclab`,
+    `  chmod 644 ${f}.maclab && mv ${f}.maclab ${f}`,
+    'fi',
+  ].join('\n');
+}
+
 export function shimsOnPathScript(): string {
   const p = PATHS.etcPaths;
   return `grep -qx '${PATHS.miseSystemShims}' ${p} || { { echo '${PATHS.miseSystemShims}'; cat ${p}; } > ${p}.maclab && chmod 644 ${p}.maclab && mv ${p}.maclab ${p}; }`;

@@ -5,7 +5,7 @@
 // `mise install --system` (only Rust stays per account: rustup has no system
 // install). maclab never uninstalls; updates are on the Updates screen.
 import type { StepContext, StepDef } from '../types';
-import { MISE_AS_ROOT, PATHS, lastLine, must, probe, shimsOnPathScript } from '../util';
+import { MISE_AS_ROOT, PATHS, lastLine, miseSystemConfigScript, must, probe, shimsOnPathScript } from '../util';
 import { brewCommand, brewRun } from './essentials';
 import { androidSteps, mobileSteps } from './mobile';
 
@@ -71,6 +71,7 @@ async function formulaVersion(ctx: StepContext, formula: string): Promise<string
 interface MiseInstall {
   version: string;
   install_path?: string;
+  source?: { path?: string };
   installed?: boolean;
   active?: boolean;
 }
@@ -89,12 +90,17 @@ export function parseMiseInstalled(json: string): string | null {
   return (installed.find((v) => v.active) ?? installed.at(-1))?.version ?? null;
 }
 
-/** The same list, split into the shared (system) installs and this account's own. */
-export function parseMiseShared(json: string): { shared: string | null; own: string | null } {
+/**
+ * The same list, split into the shared (system) installs and this account's own.
+ * `requested`: /etc/mise/config.toml asks for a shared one (without that, other
+ * accounts' shims say "No version is set").
+ */
+export function parseMiseShared(json: string): { shared: string | null; own: string | null; requested: boolean } {
   const all = miseInstalls(json) ?? [];
   const isShared = (v: MiseInstall) => !!v.install_path?.startsWith(`${PATHS.miseSystemInstalls}/`);
   const pick = (l: MiseInstall[]) => (l.find((v) => v.active) ?? l.at(-1))?.version ?? null;
-  return { shared: pick(all.filter(isShared)), own: pick(all.filter((v) => !isShared(v))) };
+  const shared = all.filter(isShared);
+  return { shared: pick(shared), own: pick(all.filter((v) => !isShared(v))), requested: shared.some((v) => v.source?.path === PATHS.miseSystemConfig) };
 }
 
 export function miseSystemScript(tool: string, version: string): string {
@@ -102,7 +108,7 @@ export function miseSystemScript(tool: string, version: string): string {
     'set -e',
     MISE_AS_ROOT,
     `${PATHS.mise} install --system ${tool}@${version}`,
-    `${PATHS.mise} config set --system tools.${tool} ${version}`,
+    miseSystemConfigScript(tool, version),
     `${PATHS.mise} reshim --system`,
     shimsOnPathScript(),
   ].join('\n');
@@ -125,15 +131,16 @@ function packageStep(p: PackageDef): StepDef {
       password: true,
       commands: () => [
         `sudo ${PATHS.mise} install --system ${s.tool}@${s.version}`,
-        `sudo ${PATHS.mise} config set --system tools.${s.tool} ${s.version}`,
+        `# ${s.tool} = "${s.version}" under [tools] in ${PATHS.miseSystemConfig}`,
         `sudo ${PATHS.mise} reshim --system`,
         `# ${PATHS.miseSystemShims} first in ${PATHS.etcPaths}`,
       ],
       async check(ctx) {
         const r = await probe(ctx, PATHS.mise, ['ls', '--installed', '--json', s.tool]);
         if (r.code === 127) return { ok: false, detail: 'mise is not installed' };
-        const v = r.code === 0 ? parseMiseShared(r.stdout) : { shared: null, own: null };
+        const v = r.code === 0 ? parseMiseShared(r.stdout) : { shared: null, own: null, requested: false };
         if (!v.shared) return { ok: false, detail: v.own ? `${v.own} for your account only` : 'not installed' };
+        if (!v.requested) return { ok: false, detail: `${v.shared} (shared), not in ${PATHS.miseSystemConfig}` };
         if (!(await shimsOnPath(ctx))) return { ok: false, detail: `${v.shared} (shared), not on PATH` };
         return { ok: true, detail: `${v.shared} (shared)` };
       },
