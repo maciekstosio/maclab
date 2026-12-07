@@ -37,7 +37,8 @@ export const ALL_STEPS: StepDef[] = [
 ];
 
 /** Shown on this screen: its own, or also shown there (`alsoOn`). */
-export const onScreen = (s: StepDef, screen: ScreenId) => s.screen === screen || !!s.alsoOn?.includes(screen);
+export const onScreen = (s: StepDef, screen: ScreenId, choices: Choices) =>
+  s.screen === screen || !!(typeof s.alsoOn === 'function' ? s.alsoOn(choices) : s.alsoOn)?.includes(screen);
 
 /**
  * The wizard for a role and its choices:
@@ -70,7 +71,7 @@ export function dependencyOrder(steps: StepDef[]): StepDef[] {
 /** Needs administrator rights: admin batches, password installs and Homebrew. */
 export const needsAdmin = (s: StepDef) => !!s.admin || !!s.password || !!s.brew;
 
-const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null };
+const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null, loginAs: null };
 
 /** Who is logged in is informational: it always reads as fine, so every set has it done. */
 const ALWAYS_DONE = ['doctor.sessions'];
@@ -93,7 +94,7 @@ export const OVERRIDE_SETS: Record<string, { description: string; overrides: (id
         Object.fromEntries(
           ids.map((id) => [
             id,
-            (id.startsWith('preset.') || ['tool.clt', 'tool.homebrew', 'tool.gh', 'doctor.disk', 'update.macos'].includes(id) ? 'done' : 'missing') as Override,
+            (id.startsWith('preset.') || ['tool.clt', 'tool.homebrew', 'tool.gh', 'doctor.disk'].includes(id) ? 'done' : 'missing') as Override,
           ]),
         ),
       ),
@@ -294,6 +295,16 @@ export class Engine {
         this.emit(); // the flow changed, even if this screen has no steps to check
         await this.checkScreen();
         return;
+      case 'choose': {
+        if (this.busy) return;
+        const step = this.steps.find((s) => s.id === intent.id);
+        const c = step?.choice?.(this.choices, this.sys, this.role);
+        if (!step?.choose || !c?.options.some((o) => o.id === intent.value)) return;
+        Object.assign(this.choices, step.choose(this.choices, intent.value));
+        await this.save();
+        await this.checkScreen();
+        return;
+      }
       case 'unlock':
         return this.guard(() => this.unlock());
       case 'applyAll':
@@ -346,7 +357,7 @@ export class Engine {
   screenSteps(screen: ScreenId): StepDef[] {
     const applies = (s: StepDef) => s.appliesTo?.(this.choices) ?? true;
     const own = this.steps.filter((s) => s.screen === screen && applies(s));
-    const also = this.steps.filter((s) => s.screen !== screen && onScreen(s, screen) && applies(s) && this.reachable(s.screen));
+    const also = this.steps.filter((s) => s.screen !== screen && onScreen(s, screen, this.choices) && applies(s) && this.reachable(s.screen));
     return [...own, ...also];
   }
 
@@ -732,6 +743,7 @@ export class Engine {
       log: this.logs.get(s.id) ?? [],
       guide: s.guide,
       actionLabel: s.actionLabel,
+      choice: s.choice?.(this.choices, this.sys, this.role) ?? null,
     };
   }
 

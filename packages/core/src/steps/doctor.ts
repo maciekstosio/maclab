@@ -132,7 +132,7 @@ export const doctorSteps: StepDef[] = [
     screen: 'doctor',
     title: "macOS doesn't install updates by itself",
     goal: 'Updates wait for you',
-    why: 'An update restarts the Mac whenever macOS decides. With FileVault on, the Mac then waits at the unlock screen until someone types the password there. Install updates from Updates instead, when it suits you.',
+    why: 'An update restarts the Mac whenever macOS decides. With FileVault on, the Mac then waits at the unlock screen until someone types the password there. Install them yourself in System Settings → Software Update, when it suits you.',
     mode: 'auto',
     admin: true,
     commands: () => [`${PATHS.defaults} write ${PATHS.softwareUpdatePrefs} AutomaticallyInstallMacOSUpdates -bool false`],

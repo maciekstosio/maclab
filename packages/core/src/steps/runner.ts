@@ -42,11 +42,16 @@ function recipe(ctx: StepContext): RunnerRecipe {
 /** Where this user installs apps: /Applications for admins, ~/Applications (no admin needed) otherwise. */
 export const appsDir = (sys: Pick<System, 'home'>, role: Role) => (role === 'standard' ? `${sys.home}/Applications` : '/Applications');
 
+/** Bundle names a runner can have: its release, or a beta build ("T3 Code (Beta).app"). */
+export const appNames = (r: RunnerRecipe) => [r.app, r.app.replace(/\.app$/, ' (Beta).app')];
+
 /** The installed runner: /Applications counts for everyone, then this user's ~/Applications. */
 export async function installedApp(ctx: StepContext, r: RunnerRecipe): Promise<string | null> {
   for (const dir of ['/Applications', `${ctx.sys.home}/Applications`]) {
-    const path = `${dir}/${r.app}`;
-    if (await ctx.sys.exists(path)) return path;
+    for (const name of appNames(r)) {
+      const path = `${dir}/${name}`;
+      if (await ctx.sys.exists(path)) return path;
+    }
   }
   return null;
 }
@@ -90,7 +95,8 @@ export const runnerSteps: StepDef[] = [
       const r = recipe(ctx);
       const path = await installedApp(ctx, r);
       if (!path) return { ok: false, detail: `${r.name} is not installed` };
-      return { ok: true, detail: path.startsWith('/Applications/') ? `${r.name} is installed` : `${r.name} is installed in ~/Applications` };
+      const name = path.endsWith(' (Beta).app') ? `${r.name} (Beta)` : r.name;
+      return { ok: true, detail: path.startsWith('/Applications/') ? `${name} is installed` : `${name} is installed in ~/Applications` };
     },
     async apply(ctx) {
       const r = recipe(ctx);
@@ -127,7 +133,7 @@ export const runnerSteps: StepDef[] = [
     async check(ctx) {
       if (!ctx.choices.runner) return { ok: false, detail: 'No runner chosen' };
       const text = await ctx.sys.readFile(agentPath(ctx.sys.home));
-      const ok = !!text && text.includes(`/${recipe(ctx).app}</string>`);
+      const ok = !!text && appNames(recipe(ctx)).some((name) => text.includes(`/${name}</string>`));
       return { ok, detail: ok ? 'Opens at login' : 'Does not open at login' };
     },
     async apply(ctx) {

@@ -253,6 +253,12 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       } else if (input === 'a') dispatch({ type: 'applyAll' });
       else if (input === 'r') dispatch({ type: 'refresh' });
       else if (input === 'c') setShowCmds((s) => !s);
+      else if (input === 't' && selected?.choice && !selected.managed) {
+        // Switch to the next option of the selected row's choice (who logs in after a restart).
+        const c = selected.choice;
+        const i = c.options.findIndex((o) => o.id === c.value);
+        dispatch({ type: 'choose', id: selected.id, value: c.options[(i + 1) % c.options.length]!.id });
+      }
       else if (input === 'n') dispatch({ type: 'next' });
       else if (input === 's') dispatch({ type: 'skip' });
       else if (input === 'b') dispatch({ type: 'back' });
@@ -346,6 +352,20 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
                   {s.mode === 'guided' && s.status.kind !== 'done' && !dashboard && <Text color="yellow"> (your turn)</Text>}
                 </Box>
               </Box>
+              {s.choice && !s.managed && (
+                <Text>
+                  {'      '}
+                  <Text dimColor>{s.choice.label}: </Text>
+                  {s.choice.options.map((o) => (
+                    <Text key={o.id} color={o.id === s.choice!.value ? 'cyan' : undefined} dimColor={o.id !== s.choice!.value}>
+                      {o.id === s.choice!.value ? '● ' : '○ '}
+                      {o.label}
+                      {'  '}
+                    </Text>
+                  ))}
+                  {i === sel ? <Text dimColor>t: switch</Text> : null}
+                </Text>
+              )}
             </Box>
           ))}
         </Box>
@@ -438,6 +458,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
             hasAuto ? `a: ${applyLabel}` : null,
             'r: refresh',
             stepsVisible && v.steps.length ? 'c: commands' : null,
+            selected?.choice && !selected.managed ? 't: switch' : null,
             idx > 0 ? 'b: back' : null,
             v.canSkip ? 's: skip' : null,
             v.canNext ? (v.screen === 'ready' ? 'n: finish' : 'n: next') : null,

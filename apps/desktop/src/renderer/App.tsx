@@ -339,6 +339,26 @@ function StepRow({ s, dashboard, open, cmds, busy, onToggle }: { s: StepView; da
         <span className={`pill ${pillKind(s, dashboard)}`}>{pillText(s, dashboard)}</span>
         <StepAction s={s} busy={busy} dashboard={dashboard} />
       </div>
+      {s.choice && !s.managed && (
+        <div className="step-choice" data-testid={`choice-${s.id}`}>
+          <span>{s.choice.label}</span>
+          <span className="segmented" role="radiogroup" aria-label={s.choice.label}>
+            {s.choice.options.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="radio"
+                aria-checked={o.id === s.choice!.value}
+                className={o.id === s.choice!.value ? 'on' : ''}
+                disabled={busy}
+                onClick={() => send({ type: 'choose', id: s.id, value: o.id })}
+              >
+                {o.label}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
       {st.kind === 'running' && st.progress !== undefined && (
         <div className="progress" role="progressbar" aria-valuenow={Math.round(st.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
           <div style={{ width: `${st.progress * 100}%` }} />

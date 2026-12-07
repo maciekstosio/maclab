@@ -37,6 +37,7 @@ bun run gui:hybrid -- --panel                             # Electron GUI with ov
 bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI (wizard, Doctor, Updates), screenshots in apps/desktop/.shots
 bun --cwd apps/desktop scripts/tray-icon.ts               # redraw the menu bar icon (assets/trayTemplate*.png)
 MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
+MACLAB_SCREENSHOT=/tmp/d.png MACLAB_SCREENSHOT_HEIGHT=1500 …electron apps/desktop --test --as done --choose preset=gui-host,agent=create --screen doctor   # choices + a tall window
 bun run capture --label <name>                            # record read-only command output as fixtures
 bun run e2e                                               # real run in a throwaway Tart VM (needs tart + Local Network access)
 bun run e2e -- --record                                   # same, plus a video of the VM window in e2e/results/<run>/

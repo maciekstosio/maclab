@@ -240,10 +240,31 @@ describe('agent account (admin)', () => {
     expect(step('account.agent').status).toMatchObject({ kind: 'failed', reason: expect.stringContaining('Incorrect password') });
   });
 
+  test('who logs in after a restart: agent by default once created, changeable in the row', async () => {
+    const { engine, view, step } = await setup('fresh', { state: { version: 2, screen: 'agent', choices: { preset: 'gui-host', runner: null, agent: 'self' } } });
+    expect(view().steps.map((s) => s.id)).not.toContain('preset.autologin'); // self: nothing to choose
+    await engine.dispatch({ type: 'chooseAgent', agent: 'create' });
+    expect(step('preset.autologin').choice).toEqual({
+      label: 'After a restart, log in as',
+      options: [{ id: 'agent', label: 'agent' }, { id: 'me', label: 'admin (you)' }],
+      value: 'agent',
+    });
+    expect(step('preset.autologin').goal).toBe('Logs in automatically as agent');
+    await engine.dispatch({ type: 'choose', id: 'preset.autologin', value: 'nobody' }); // not an option: ignored
+    expect(view().choices.loginAs).toBeNull();
+    await engine.dispatch({ type: 'choose', id: 'preset.autologin', value: 'me' });
+    expect(view().choices.loginAs).toBe('me');
+    expect(step('preset.autologin').choice!.value).toBe('me');
+    expect(step('preset.autologin').goal).toBe('Logs you in automatically');
+    // Kept in state.json, and the Doctor shows the same choice.
+    await engine.dispatch({ type: 'goto', screen: 'doctor' });
+    expect(step('preset.autologin').choice!.value).toBe('me');
+  });
+
   test('old (version 1) progress files still load, with no agent choice', async () => {
     const { view } = await setup('done', { state: { screen: 'runner', choices: { preset: 'secure', runner: 'orca' } } });
     expect(view().screen).toBe('runner');
-    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null });
+    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null, loginAs: null });
   });
 });
 
@@ -360,7 +381,7 @@ describe('dashboard', () => {
     expect(shown.slice(0, 4)).toEqual(['doctor.sessions', 'doctor.disk', 'doctor.runner-running', 'doctor.autoupdate']);
     for (const id of ['preset.sleep', 'preset.firewall', 'tool.homebrew', 'tool.gh', 'tailscale.connected', 'remote.ssh', 'remote.screensharing', 'runner.app', 'runner.login', 'account.claude', 'account.codex'])
       expect(shown).toContain(id);
-    for (const id of ['account.agent', 'update.brew', 'update.macos']) expect(shown).not.toContain(id);
+    for (const id of ['account.agent', 'update.brew']) expect(shown).not.toContain(id);
     expect(step('doctor.sessions').status.kind).toBe('done'); // informational: fine in every set
     expect(step('preset.sleep').screen).toBe('preset');
 
@@ -381,10 +402,10 @@ describe('dashboard', () => {
   test('Updates: nothing runs until pressed; Upgrade all runs that one', async () => {
     const { engine, view, step, statuses } = await setup('fresh', { state: { version: 3, setupDone: true, ...done }, extra: { 'tool.mise': 'done' } });
     await engine.dispatch({ type: 'goto', screen: 'updates' });
-    expect(view().steps.map((s) => s.id)).toEqual(['update.macos', 'update.brew', 'update.mise']);
+    expect(view().steps.map((s) => s.id)).toEqual(['update.brew', 'update.mise']);
     expect(view().canNext).toBe(false);
     await engine.dispatch({ type: 'applyAll' });
-    expect(Object.values(statuses())).toEqual(['missing', 'missing', 'missing']);
+    expect(Object.values(statuses())).toEqual(['missing', 'missing']);
     await engine.dispatch({ type: 'runStep', id: 'update.mise' });
     expect(statuses()['update.mise']).toBe('done');
     expect(step('update.mise').log.join('\n')).toContain('[simulated] $ /opt/homebrew/bin/mise upgrade');

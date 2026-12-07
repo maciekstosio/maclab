@@ -63,8 +63,15 @@ describe('preset checks', () => {
   test('automatic login: missing key (real) and set to this user', async () => {
     expect(await check('preset.autologin', answering({ [AUTOLOGIN]: 'autologin-user' }))).toEqual({ ok: false, detail: 'Automatic login is off' });
     expect(await check('preset.autologin', answering({ [AUTOLOGIN]: 'autologin-user.set' }))).toMatchObject({ ok: true });
-    // Another account logging in automatically counts too (agent's Doctor while admin logs in).
-    expect(await check('preset.autologin', new RecordingSystem((cmd, args) => ([cmd, ...args].join(' ') === AUTOLOGIN ? { code: 0, stdout: 'someone-else\n', stderr: '' } : undefined)))).toEqual({ ok: true, detail: 'Logs in automatically as someone-else' });
+    // The account it should be: you, or agent once it's created (unless you pick yourself).
+    const as = (who: string) => new RecordingSystem((cmd, args) => ([cmd, ...args].join(' ') === AUTOLOGIN ? { code: 0, stdout: `${who}\n`, stderr: '' } : undefined));
+    const create = { preset: 'gui-host', runner: null, agent: 'create' } as const;
+    expect(await check('preset.autologin', as('agent'))).toEqual({ ok: false, detail: 'Logs in automatically as agent' });
+    expect(await check('preset.autologin', as('agent'), create)).toEqual({ ok: true, detail: 'Logs in automatically as agent' });
+    expect(await check('preset.autologin', as('admin'), create)).toMatchObject({ ok: false });
+    expect(await check('preset.autologin', as('admin'), { ...create, loginAs: 'me' })).toMatchObject({ ok: true });
+    // A standard user doesn't know the admin's choice: any account counts (agent's Doctor while admin logs in).
+    expect(await check('preset.autologin', as('admin'), undefined, 'standard')).toEqual({ ok: true, detail: 'Logs in automatically as admin' });
   });
 
   test('screensaver idle time: 0 (real) and never set', async () => {
@@ -194,6 +201,9 @@ describe('roles and the agent account', () => {
     expect(await check('runner.app', answering({}, ['/Applications/Orca.app']), orca, 'standard')).toEqual({ ok: true, detail: 'Orca is installed' });
     expect(await check('runner.app', answering({}, [`${HOME}/Applications/Orca.app`]), orca, 'standard')).toEqual({ ok: true, detail: 'Orca is installed in ~/Applications' });
     expect(await check('runner.app', answering({}, [`${HOME}/Applications/Orca.app`]), orca, 'admin')).toMatchObject({ ok: true });
+    // Beta builds count too.
+    const t3 = { preset: 'gui-host', runner: 't3code', agent: null } as const;
+    expect(await check('runner.app', answering({}, ['/Applications/T3 Code (Beta).app']), t3)).toEqual({ ok: true, detail: 'T3 Code (Beta) is installed' });
     expect(await check('runner.app', answering({}), orca, 'standard')).toEqual({ ok: false, detail: 'Orca is not installed' });
   });
 });
@@ -257,22 +267,8 @@ describe('doctor checks', () => {
 });
 
 describe('update checks', () => {
-  const RECOMMENDED = `${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} RecommendedUpdates`;
-  const LAST = `${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} LastSuccessfulDate`;
   const BREW = `${PATHS.brew} outdated --json=v2`;
   const MISE = `${PATHS.mise} outdated --json`;
-
-  test('macOS: nothing pending (real), pending titles, never scanned', async () => {
-    expect(await check('update.macos', answering({ [RECOMMENDED]: 'softwareupdate-recommended', [LAST]: 'softwareupdate-lastsuccessful' }))).toEqual({
-      ok: true,
-      detail: 'Up to date (checked 2026-12-06)',
-    });
-    expect(await check('update.macos', answering({ [RECOMMENDED]: 'softwareupdate-recommended.pending', [LAST]: 'softwareupdate-lastsuccessful' }))).toEqual({
-      ok: false,
-      detail: '2 pending: macOS Tahoe 27.2.2, Command Line Tools for Xcode 26.7',
-    });
-    expect(await check('update.macos', answering({}))).toEqual({ ok: true, detail: 'Up to date' });
-  });
 
   test('Homebrew: nothing outdated (real, as a standard user), outdated list, not installed; never updates brew itself', async () => {
     const envs: (Record<string, string> | undefined)[] = [];
@@ -295,11 +291,12 @@ describe('update checks', () => {
   });
 
   test('every new query is on the hybrid allowlist', () => {
-    for (const c of [RECOMMENDED, LAST, BREW, MISE, `${PATHS.stat} -f %Su /dev/console`, PATHS.who, `${PATHS.df} -k /`, `${PATHS.pgrep} -x Orca`]) {
+    for (const c of [BREW, MISE, `${PATHS.stat} -f %Su /dev/console`, PATHS.who, `${PATHS.df} -k /`, `${PATHS.pgrep} -x Orca`]) {
       const [cmd, ...args] = c.split(' ');
       expect({ c, ok: isReadOnlyCommand(cmd!, args, HOME) }).toEqual({ c, ok: true });
     }
     expect(isReadOnlyCommand(PATHS.defaults, ['read', '/Applications/T3 Code.app/Contents/Info', 'CFBundleExecutable'], HOME)).toBe(true);
+    expect(isReadOnlyCommand(PATHS.defaults, ['read', '/Applications/T3 Code (Beta).app/Contents/Info', 'CFBundleExecutable'], HOME)).toBe(true);
     expect(isReadOnlyCommand(PATHS.defaults, ['read', `${HOME}/Applications/T3 Code.app/Contents/Info`, 'CFBundleExecutable'], HOME)).toBe(true);
     expect(isReadOnlyCommand(PATHS.pgrep, ['-x', 'T3 Code (Beta)'], HOME)).toBe(true);
   });

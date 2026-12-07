@@ -1,5 +1,11 @@
-import type { Choices, StepDef } from '../types';
-import { PATHS, probe } from '../util';
+import type { Choices, LoginAs, StepDef } from '../types';
+import { AGENT_ACCOUNT, PATHS, probe } from '../util';
+
+/** Who should log in automatically: the chosen account; by default agent once it's created, else you. */
+export function loginAs(c: Choices): LoginAs {
+  if (c.agent !== 'create') return 'me';
+  return c.loginAs ?? 'agent';
+}
 
 const isSecure = (c: Choices) => c.preset === 'secure';
 
@@ -125,10 +131,11 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.autologin',
     screen: 'preset',
-    alsoOn: ['doctor'],
+    // On the agent screen too, when creating one: that's where you pick who logs in.
+    alsoOn: (c) => (c.agent === 'create' ? ['agent', 'doctor'] : ['doctor']),
     title: 'Automatic login',
-    goal: 'Logs in automatically after a restart',
-    why: 'Logs your account in at boot so the GUI session (Xcode, Simulator, your runner) is always there.',
+    goal: (c) => (loginAs(c) === 'agent' ? `Logs in automatically as ${AGENT_ACCOUNT}` : 'Logs you in automatically'),
+    why: 'Logs an account in at boot so its desktop session (Xcode, Simulator, the runner) is always there. Pick the account that runs the runner and the AI tools: agent, if you created it.',
     mode: 'guided',
     appliesTo: (c) => !isSecure(c),
     dependsOn: ['preset.filevault'],
@@ -137,17 +144,31 @@ export const presetSteps: StepDef[] = [
       instructions: [
         'FileVault must be off first.',
         'Open System Settings → Users & Groups.',
-        'Set "Automatically log in as" to the account whose desktop should be there after a restart, and enter its password.',
+        'Set "Automatically log in as" to the account chosen here, and enter that account\'s password.',
       ],
       settingsUrl: 'x-apple.systempreferences:com.apple.Users-Groups-Settings.extension',
       openLabel: 'Open Users & Groups',
     },
+    // Only with an agent account there is something to choose; a standard user sees the admin's setting.
+    choice: (c, sys, role) =>
+      role === 'admin' && c.agent === 'create'
+        ? {
+            label: 'After a restart, log in as',
+            options: [
+              { id: 'agent', label: AGENT_ACCOUNT },
+              { id: 'me', label: `${sys.user} (you)` },
+            ],
+            value: loginAs(c),
+          }
+        : null,
+    choose: (_c, value) => ({ loginAs: value as LoginAs }),
     async check(ctx) {
       const r = await probe(ctx, PATHS.defaults, ['read', '/Library/Preferences/com.apple.loginwindow', 'autoLoginUser']);
       const who = r.code === 0 ? r.stdout.trim() : '';
-      // Any account counts: which one should log in (admin or agent) is still open (SPEC §11.3).
-      const ok = !!who;
-      return { ok, detail: who ? `Logs in automatically as ${who}` : 'Automatic login is off' };
+      if (!who) return { ok: false, detail: 'Automatic login is off' };
+      // A standard user doesn't know the admin's choice: any account logging in counts.
+      const want = ctx.role === 'standard' ? who : loginAs(ctx.choices) === 'agent' ? AGENT_ACCOUNT : ctx.sys.user;
+      return { ok: who === want, detail: `Logs in automatically as ${who}` };
     },
   },
 ];

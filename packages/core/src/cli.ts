@@ -1,5 +1,13 @@
 import { OVERRIDE_SETS, ALL_STEPS } from './engine';
-import { DASHBOARD, FLOW, OVERRIDES, ROLES, type Mode, type Override, type Role, type ScreenId } from './types';
+import { DASHBOARD, FLOW, OVERRIDES, ROLES, type Choices, type Intent, type Mode, type Override, type Role, type ScreenId } from './types';
+import { RUNNERS } from './steps/runner';
+
+const CHOICE_VALUES: { [K in keyof Choices]-?: string[] } = {
+  preset: ['gui-host', 'secure'],
+  runner: Object.keys(RUNNERS),
+  agent: ['create', 'self'],
+  loginAs: ['agent', 'me'],
+};
 
 export interface CliOptions {
   mode: Mode;
@@ -7,6 +15,8 @@ export interface CliOptions {
   screen: ScreenId | null;
   /** Overrides role detection (`id -Gn`). */
   role: Role | null;
+  /** Choices made at start (`--choose agent=create,loginAs=me`): for screenshots and frames. */
+  choices: Partial<Choices>;
   speed: number | undefined;
   print: boolean;
   panel: boolean;
@@ -26,6 +36,7 @@ Modes (default: real — checks this Mac and changes it when you press Apply / S
 Other:
   --screen <id>          open a screen directly: ${[...FLOW, ...DASHBOARD].join(', ')}
   --role <role>          act as an ${ROLES.join(' or a ')} user (default: from your groups; test mode: admin)
+  --choose <k=v,…>       make choices at start: ${Object.entries(CHOICE_VALUES).map(([k, v]) => `${k}=${v.join('|')}`).join(', ')}
   --speed <n>            simulated timing (1 realistic, 0 instant)
   --print                (TUI) render one frame and exit
   --panel                open the override panel at start (hybrid/test)
@@ -36,7 +47,7 @@ Steps: ${ALL_STEPS.map((s) => s.id).join(', ')}
 
 /** Parses maclab's flags. Throws a readable error for bad input. */
 export function parseCli(argv: string[]): CliOptions {
-  const o: CliOptions = { mode: 'real', overrides: {}, screen: null, role: null, speed: undefined, print: false, panel: false, help: false };
+  const o: CliOptions = { mode: 'real', overrides: {}, screen: null, role: null, choices: {}, speed: undefined, print: false, panel: false, help: false };
   let hybrid = false;
   let test = false;
   let set: string | null = null;
@@ -75,6 +86,14 @@ export function parseCli(argv: string[]): CliOptions {
       [v, i] = value(i, 'role');
       if (!ROLES.includes(v as Role)) throw new Error(`Unknown role "${v}". Roles: ${ROLES.join(', ')}`);
       o.role = v as Role;
+    } else if (is('choose')) {
+      let v: string;
+      [v, i] = value(i, 'choose');
+      for (const pair of v.split(',')) {
+        const [k, val] = pair.split('=') as [keyof Choices, string];
+        if (!CHOICE_VALUES[k]?.includes(val)) throw new Error(`--choose ${pair}: expected one of ${Object.entries(CHOICE_VALUES).map(([n, vs]) => `${n}=${vs.join('|')}`).join(', ')}`);
+        (o.choices as Record<string, string>)[k] = val;
+      }
     } else if (is('speed')) {
       let v: string;
       [v, i] = value(i, 'speed');
@@ -93,4 +112,14 @@ export function parseCli(argv: string[]): CliOptions {
     if (set) o.overrides = { ...OVERRIDE_SETS[set]!.overrides(ids), ...o.overrides };
   }
   return o;
+}
+
+/** The intents that make these choices, in wizard order (preset, agent, who logs in, runner). */
+export function choiceIntents(c: Partial<Choices>): Intent[] {
+  const out: Intent[] = [];
+  if (c.preset) out.push({ type: 'choosePreset', preset: c.preset });
+  if (c.agent) out.push({ type: 'chooseAgent', agent: c.agent });
+  if (c.loginAs) out.push({ type: 'choose', id: 'preset.autologin', value: c.loginAs });
+  if (c.runner) out.push({ type: 'chooseRunner', runner: c.runner });
+  return out;
 }

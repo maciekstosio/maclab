@@ -6,7 +6,7 @@ export { agentSteps, detectRole, createAgentScript } from './steps/agent';
 export { presetSteps } from './steps/preset';
 export { essentialSteps, latestCltLabel, brewAsOwnerScript, type BrewSubcommand } from './steps/essentials';
 export { doctorSteps, parseWho, describeSessions, parseDf, MIN_FREE_BYTES } from './steps/doctor';
-export { updateSteps, parseRecommendedUpdates, parseBrewOutdated, parseMiseOutdated } from './steps/updates';
+export { updateSteps, parseBrewOutdated, parseMiseOutdated } from './steps/updates';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
 export { PATHS, AGENT_ACCOUNT, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
@@ -92,4 +92,4 @@ export const CONNECT_GUIDE: Record<import('./types').RunnerId, { phone: string[]
     laptop: ['Open T3 Code on your laptop and add this Mac as a remote environment, using its Tailscale name.'],
   },
 };
-export { parseCli, CLI_HELP, type CliOptions } from './cli';
+export { parseCli, choiceIntents, CLI_HELP, type CliOptions } from './cli';

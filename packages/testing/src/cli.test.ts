@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseCli } from '@maclab/core';
+import { choiceIntents, parseCli } from '@maclab/core';
 
 test('default is real', () => {
   expect(parseCli([])).toMatchObject({ mode: 'real', overrides: {} });
@@ -33,4 +33,17 @@ test('bad input is explained', () => {
   expect(() => parseCli(['--override', 'tool.gh=maybe'])).toThrow('must be one of');
   expect(() => parseCli(['--screen', 'x'])).toThrow('Unknown screen');
   expect(() => parseCli(['--mock'])).toThrow('Unknown option');
+});
+
+test('--choose makes choices at start, in wizard order; bad ones are refused', () => {
+  const o = parseCli(['--test', '--choose', 'runner=t3code,agent=create,loginAs=me,preset=gui-host']);
+  expect(o.choices).toEqual({ runner: 't3code', agent: 'create', loginAs: 'me', preset: 'gui-host' });
+  expect(choiceIntents(o.choices)).toEqual([
+    { type: 'choosePreset', preset: 'gui-host' },
+    { type: 'chooseAgent', agent: 'create' },
+    { type: 'choose', id: 'preset.autologin', value: 'me' },
+    { type: 'chooseRunner', runner: 't3code' },
+  ]);
+  expect(() => parseCli(['--choose', 'agent=maybe'])).toThrow('--choose agent=maybe');
+  expect(parseCli([]).choices).toEqual({});
 });
