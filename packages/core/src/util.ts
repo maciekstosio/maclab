@@ -21,7 +21,16 @@ export const PATHS = {
   softwareupdate: '/usr/sbin/softwareupdate',
   bash: '/bin/bash',
   id: '/usr/bin/id',
+  dscl: '/usr/bin/dscl',
+  dseditgroup: '/usr/sbin/dseditgroup',
+  sysadminctl: '/usr/sbin/sysadminctl',
+  sudo: '/usr/bin/sudo',
+  stat: '/usr/bin/stat',
+  homebrewPrefix: '/opt/homebrew',
 } as const;
+
+/** The standard account maclab creates for the AI tools. */
+export const AGENT_ACCOUNT = 'agent';
 
 export const claudePath = (home: string) => `${home}/.local/bin/claude`;
 
@@ -121,7 +130,15 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
     case PATHS.nc:
       return /^-z -G 1 127\.0\.0\.1 \d+$/.test(a);
     case PATHS.id:
-      return a === '-u';
+      return a === '-u' || a === '-Gn';
+    case PATHS.dscl:
+      return a === `. -read /Users/${AGENT_ACCOUNT} UniqueID`;
+    case PATHS.dseditgroup:
+      return (
+        a === `-o checkmember -m ${AGENT_ACCOUNT} admin` ||
+        a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_ssh` ||
+        a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_screensharing`
+      );
     case '/usr/bin/open':
       return args.length === 2 && args[0] === '-a' && /^[\w .-]+$/.test(args[1]!);
     default:

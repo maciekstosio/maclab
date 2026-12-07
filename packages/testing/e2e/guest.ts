@@ -2,6 +2,12 @@
 // walking the whole flow like a person would. Never run this on your own Mac.
 //
 //   maclab-e2e --i-am-a-vm --password <admin pw> [--runner orca|t3code] [--out report.json]
+//              [--phase admin|agent] [--agent create|self] [--agent-password <pw>] [--admin-name admin]
+//
+// phase admin (as the admin user): preset → essentials → tailscale → remote → agent account
+//   (--agent create: creates the standard user "agent"; --agent self: continues with runner etc.).
+// phase agent (as "agent", a standard user): runner into ~/Applications → accounts → connect,
+//   then Unlock with the admin's name + password and install a Homebrew package as its owner.
 //
 // Compiled to a single binary by vm.ts (a fresh Mac has no Node/Bun).
 import { execFileSync } from 'node:child_process';
@@ -26,11 +32,16 @@ const password = arg('password') ?? process.env.MACLAB_E2E_PASSWORD;
 if (!password) throw new Error('--password required');
 const runner = (arg('runner') ?? 'orca') as RunnerId;
 const out = arg('out') ?? '/tmp/maclab-e2e.json';
+const phase = (arg('phase') ?? 'admin') as 'admin' | 'agent';
+const agentChoice = (arg('agent') ?? 'create') as 'create' | 'self';
+const agentPassword = arg('agent-password') ?? 'agent-pass-1';
+const adminName = arg('admin-name') ?? 'admin';
 
 type Check = { step: string; want: string; got: string; detail?: string; ok: boolean; log?: string[] };
 const report = {
   macos: execFileSync('/usr/bin/sw_vers', ['-productVersion']).toString().trim(),
   runner,
+  phase,
   started: new Date().toISOString(),
   initial: {} as Record<string, string>,
   checks: [] as Check[],
@@ -45,9 +56,20 @@ let view!: ViewState;
 const prompts: string[] = [];
 engine.subscribe((v) => {
   view = v;
-  if (v.prompt) {
-    prompts.push(v.prompt.reason);
-    queueMicrotask(() => void engine.dispatch({ type: 'submitPassword', password }));
+  const p = v.prompt;
+  if (p && !p.error) {
+    prompts.push(`${p.kind}: ${p.reason}`);
+    const answer =
+      p.kind === 'new-password'
+        ? { password: agentPassword, confirm: agentPassword }
+        : p.kind === 'admin-login'
+          ? { name: adminName, password }
+          : { password };
+    queueMicrotask(() => void engine.dispatch({ type: 'submitPassword', ...answer }));
+  } else if (p?.error) {
+    // A refused answer would loop forever: record it and give up on this prompt.
+    report.notes.push(`prompt refused (${p.kind}): ${p.error}`);
+    queueMicrotask(() => void engine.dispatch({ type: 'cancelPrompt' }));
   }
 });
 
@@ -82,12 +104,26 @@ async function next(screen: string) {
   if (view.screen !== screen) throw new Error(`expected screen ${screen}, on ${view.screen}`);
 }
 /** The "person" for guided steps: does in Terminal what they'd do in System Settings. */
+function sh(cmd: string, args: string[]): string {
+  try {
+    return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  } catch (e) {
+    // Some tools report through the exit code (dseditgroup checkmember: 67 = not a member): keep their output.
+    const out = `${(e as { stdout?: Buffer }).stdout ?? ''}${(e as { stderr?: Buffer }).stderr ?? ''}`.trim();
+    return out || `ERROR ${(e as Error).message.split('\n')[0]}`;
+  }
+}
+function expectThat(name: string, ok: boolean, got: string, want: string) {
+  report.checks.push({ step: name, want, got, ok });
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${got}${ok ? '' : ` (want ${want})`}`);
+}
 function sudo(args: string[]) {
   execFileSync('/usr/bin/sudo', ['-S', '-p', '', ...args], { input: `${password}\n`, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 async function main() {
   await engine.start();
+  if (phase === 'agent') return agentPhase();
   for (const s of view.allSteps.length ? view.allSteps : view.steps) report.initial[s.id] = s.status.kind;
 
   // 1. Preset
@@ -126,6 +162,22 @@ async function main() {
     await send({ type: 'refresh' });
   }
   expectStatus('remote.screensharing', 'done');
+  await next('agent');
+
+  // 5. Agent account
+  await send({ type: 'chooseAgent', agent: agentChoice });
+  if (agentChoice === 'create') {
+    await timed('agent account', () => send({ type: 'applyAll' }));
+    expectStatus('account.agent', 'done');
+    const id = sh('/usr/bin/dscl', ['.', '-read', '/Users/agent', 'UniqueID', 'NFSHomeDirectory']);
+    expectThat('agent exists', /UniqueID: \d+/.test(id), id.replace(/\n/g, ' '), 'UniqueID + home');
+    const admin = sh('/usr/sbin/dseditgroup', ['-o', 'checkmember', '-m', 'agent', 'admin']);
+    expectThat('agent is standard', /^no /.test(admin), admin, 'no agent is NOT a member of admin');
+    const token = sh('/usr/sbin/sysadminctl', ['-secureTokenStatus', 'agent']) + sh('/bin/sh', ['-c', '/usr/sbin/sysadminctl -secureTokenStatus agent 2>&1']);
+    expectThat('agent secure token', /ENABLED/.test(token), token.replace(/\n/g, ' ').slice(0, 160), 'Secure token is ENABLED');
+    await next('ready');
+    return finish();
+  }
   await next('runner');
 
   // 5. Runner — GitHub release download, sha512 check, install, open at login.
@@ -139,12 +191,47 @@ async function main() {
   for (const s of view.steps) expectStatus(s.id, 'missing');
   await next('connect');
   await next('ready');
+  return finish();
+}
 
-  // 7. Logs on disk: one folder for this run, a log per installed step.
+/** As the standard user "agent": its part of the flow, then Unlock + a Homebrew install as Homebrew's owner. */
+async function agentPhase() {
+  expectThat('role', view.role === 'standard', view.role, 'standard');
+  expectThat('agent flow', view.flow.join(',') === 'runner,accounts,connect,ready', view.flow.join(','), 'runner,accounts,connect,ready');
+  if (view.screen !== 'runner') await send({ type: 'goto', screen: 'runner' });
+
+  // Runner into ~/Applications, no admin rights.
+  await send({ type: 'chooseRunner', runner });
+  await timed('agent runner', () => send({ type: 'applyAll' }));
+  for (const s of view.steps) expectStatus(s.id, 'done');
+  const apps = sh('/bin/ls', [`${process.env.HOME}/Applications`]);
+  expectThat('runner in ~/Applications', /\.app/.test(apps), apps.replace(/\n/g, ', '), 'an .app');
+  await next('accounts');
+  await send({ type: 'refresh' });
+  for (const s of view.steps) expectStatus(s.id, 'missing');
+
+  // Managed by admin: gh was removed by the harness; install it after Unlock, as Homebrew's owner.
+  await send({ type: 'goto', screen: 'essentials' });
+  await send({ type: 'refresh' });
+  expectStatus('tool.gh', 'missing');
+  await timed('unlock', () => send({ type: 'unlock' }));
+  expectThat('unlocked', view.unlockedAs === adminName, String(view.unlockedAs), adminName);
+  await timed('gh via unlock', () => send({ type: 'runStep', id: 'tool.gh' }));
+  expectStatus('tool.gh', 'done');
+  const owner = sh('/usr/bin/stat', ['-f', '%Su', '/opt/homebrew/Cellar/gh']);
+  expectThat('gh owned by Homebrew owner', owner === adminName, owner, adminName);
+  // Claude Code installs per user, no Unlock needed.
+  await timed('agent claude', () => send({ type: 'runStep', id: 'tool.claude' }));
+  expectStatus('tool.claude', 'done');
+  return finish();
+}
+
+async function finish() {
+  // Logs on disk: one folder for this run, a log per installed step.
   await engine.flushLogs();
   const dir = view.logDir;
   const files = dir ? execFileSync('/bin/ls', [dir]).toString().split('\n').filter(Boolean) : [];
-  const logsOk = !!dir && files.includes('session.log') && files.includes('tool.homebrew.log');
+  const logsOk = !!dir && files.includes('session.log') && files.length > 1;
   report.checks.push({ step: 'logs', want: 'session.log + step logs', got: dir ? `${dir}: ${files.join(', ')}` : 'no log dir', ok: logsOk });
   console.log(`${logsOk ? 'ok  ' : 'FAIL'} logs: ${dir} (${files.length} files)`);
 

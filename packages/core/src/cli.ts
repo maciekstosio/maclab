@@ -1,10 +1,12 @@
 import { OVERRIDE_SETS, ALL_STEPS } from './engine';
-import { FLOW, OVERRIDES, type Mode, type Override, type ScreenId } from './types';
+import { FLOW, OVERRIDES, ROLES, type Mode, type Override, type Role, type ScreenId } from './types';
 
 export interface CliOptions {
   mode: Mode;
   overrides: Record<string, Override>;
   screen: ScreenId | null;
+  /** Overrides role detection (`id -Gn`). */
+  role: Role | null;
   speed: number | undefined;
   print: boolean;
   panel: boolean;
@@ -23,6 +25,7 @@ Modes (default: real — checks this Mac and changes it when you press Apply / S
 
 Other:
   --screen <id>          open a screen directly: ${FLOW.join(', ')}
+  --role <role>          act as an ${ROLES.join(' or a ')} user (default: from your groups; test mode: admin)
   --speed <n>            simulated timing (1 realistic, 0 instant)
   --print                (TUI) render one frame and exit
   --panel                open the override panel at start (hybrid/test)
@@ -33,7 +36,7 @@ Steps: ${ALL_STEPS.map((s) => s.id).join(', ')}
 
 /** Parses maclab's flags. Throws a readable error for bad input. */
 export function parseCli(argv: string[]): CliOptions {
-  const o: CliOptions = { mode: 'real', overrides: {}, screen: null, speed: undefined, print: false, panel: false, help: false };
+  const o: CliOptions = { mode: 'real', overrides: {}, screen: null, role: null, speed: undefined, print: false, panel: false, help: false };
   let hybrid = false;
   let test = false;
   let set: string | null = null;
@@ -67,6 +70,11 @@ export function parseCli(argv: string[]): CliOptions {
       [v, i] = value(i, 'screen');
       if (!FLOW.includes(v as ScreenId)) throw new Error(`Unknown screen "${v}". Screens: ${FLOW.join(', ')}`);
       o.screen = v as ScreenId;
+    } else if (is('role')) {
+      let v: string;
+      [v, i] = value(i, 'role');
+      if (!ROLES.includes(v as Role)) throw new Error(`Unknown role "${v}". Roles: ${ROLES.join(', ')}`);
+      o.role = v as Role;
     } else if (is('speed')) {
       let v: string;
       [v, i] = value(i, 'speed');

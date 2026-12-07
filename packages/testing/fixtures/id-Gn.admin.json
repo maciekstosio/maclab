@@ -1,0 +1,9 @@
+{
+  "cmd": "/usr/bin/id -Gn",
+  "code": 0,
+  "stdout": "wheel daemon kmem sys tty operator procview procmod everyone staff certusers localaccounts admin com.apple.sharepoint.group.1 com.apple.sharepoint.group.2 _appstore _lpadmin _lpoperator _developer _analyticsusers com.apple.access_ftp com.apple.access_screensharing com.apple.access_ssh com.apple.access_remote_ae\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "Groups of an admin account (captured with id -Gn root)."
+}

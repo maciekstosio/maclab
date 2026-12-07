@@ -7,6 +7,7 @@
 //   bun run e2e -- --watch               # show the VM's screen in a window while it runs
 //   bun run e2e -- --record              # --watch + live output in a Terminal inside the VM, and a
 //                                        # screen recording of the VM window → results/<run>/recording.mov
+//   bun run e2e -- --agent self          # single-user flow (no agent account); default: create "agent"
 //   bun run e2e -- --keep                # leave the VM running to poke at (tart list / tart delete)
 //   bun run e2e -- --image <tart image>  # default: ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.2
 //
@@ -26,6 +27,8 @@ const runner = arg('runner', 'orca')!;
 const user = arg('user', 'admin')!;
 const password = arg('password', 'admin')!;
 const keep = process.argv.includes('--keep');
+const agentChoice = arg('agent', 'create')!;
+const agentPassword = 'agent-pass-1';
 const record = process.argv.includes('--record');
 const watch = record || process.argv.includes('--watch');
 
@@ -55,6 +58,11 @@ const askpass = join(tmpdir(), `maclab-askpass-${process.pid}`);
 writeFileSync(askpass, `#!/bin/sh\necho '${password.replace(/'/g, `'\\''`)}'\n`);
 chmodSync(askpass, 0o700);
 const sshEnv = { ...process.env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: ':0' };
+// The agent account (created during the run) logs in with its own password.
+const agentAskpass = join(tmpdir(), `maclab-askpass-agent-${process.pid}`);
+writeFileSync(agentAskpass, `#!/bin/sh\necho '${agentPassword}'\n`);
+chmodSync(agentAskpass, 0o700);
+const agentEnv = { ...process.env, SSH_ASKPASS: agentAskpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: ':0' };
 const sshOpts = ['-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', '-o', 'PubkeyAuthentication=no'];
 let ip = '';
 const ssh = (cmd: string, quiet = false) => sh('/usr/bin/ssh', [...sshOpts, `${user}@${ip}`, cmd], { env: sshEnv, quiet });
@@ -62,12 +70,13 @@ const scpTo = (src: string, dest: string) => must('/usr/bin/scp', [...sshOpts, s
 const scpFrom = (src: string, dest: string) => sh('/usr/bin/scp', [...sshOpts, '-r', `${user}@${ip}:${src}`, dest], { env: sshEnv });
 
 /** Streams a long command's output live (the essentials take a while). */
-function sshLive(cmd: string): Promise<number> {
-  console.log(`[vm] $ ${cmd.replace(password, '***')}`);
+function sshLive(cmd: string, as: 'admin' | 'agent' = 'admin'): Promise<number> {
+  console.log(`[vm${as === 'agent' ? ' as agent' : ''}] $ ${cmd.replaceAll(`'${password}'`, "'***'")}`);
   // Recording: also append to ~/e2e.log, which a Terminal inside the VM shows live.
-  const remote = record ? `set -o pipefail; echo '$ ${cmd.replace(password, '***').replace(/'/g, '')}' >> ~/e2e.log; ${cmd} 2>&1 | tee -a ~/e2e.log` : cmd;
+  const remote = record ? `set -o pipefail; echo '$ ${cmd.replaceAll(`'${password}'`, "'***'").replace(/'/g, '')}' >> ~/e2e.log; ${cmd} 2>&1 | tee -a ~/e2e.log` : cmd;
   return new Promise((resolve) => {
-    const p = spawn('/usr/bin/ssh', [...sshOpts, `${user}@${ip}`, remote], { env: sshEnv, stdio: ['ignore', 'inherit', 'inherit'] });
+    const target = as === 'agent' ? `agent@${ip}` : `${user}@${ip}`;
+    const p = spawn('/usr/bin/ssh', [...sshOpts, target, as === 'agent' ? cmd : remote], { env: as === 'agent' ? agentEnv : sshEnv, stdio: ['ignore', 'inherit', 'inherit'] });
     p.on('exit', (c) => resolve(c ?? 1));
   });
 }
@@ -153,8 +162,21 @@ async function main() {
     }
 
     await sshLive('./maclab-capture --label vm-fresh --out ~/fixtures-fresh');
-    const code = await sshLive(`./maclab-e2e --i-am-a-vm --runner ${runner} --password '${password}' --out ~/report.json`);
+    let code = await sshLive(`./maclab-e2e --i-am-a-vm --runner ${runner} --agent ${agentChoice} --agent-password ${agentPassword} --password '${password}' --out ~/report.json`);
     await sshLive('./maclab-capture --label vm-done --out ~/fixtures-done');
+
+    if (agentChoice === 'create') {
+      // Give the agent something to install through Unlock (Homebrew runs as its owner).
+      await sshLive('/opt/homebrew/bin/brew uninstall gh');
+      must('/usr/bin/scp', [...sshOpts, join(build, 'maclab-e2e'), `agent@${ip}:maclab-e2e`], { env: agentEnv });
+      const agentCode = await sshLive(
+        `./maclab-e2e --i-am-a-vm --phase agent --runner ${runner} --admin-name ${user} --password '${password}' --out ~/report-agent.json`,
+        'agent',
+      );
+      sh('/usr/bin/scp', [...sshOpts, `agent@${ip}:report-agent.json`, results], { env: agentEnv });
+      sh('/usr/bin/scp', [...sshOpts, '-r', `agent@${ip}:Library/Logs/maclab`, join(results, 'logs-agent')], { env: agentEnv });
+      if (code === 0) code = agentCode;
+    }
     if (stopRecording) {
       await new Promise((r) => setTimeout(r, 3000));
       await stopRecording();
@@ -167,7 +189,8 @@ async function main() {
     scpFrom('Library/Logs/maclab', join(results, 'logs'));
     const report = existsSync(join(results, 'report.json')) ? JSON.parse(readFileSync(join(results, 'report.json'), 'utf8')) : null;
     console.log(`\n${code === 0 ? 'PASS' : 'FAIL'} on macOS ${report?.macos ?? '?'} — ${results}`);
-    if (report) for (const [k, v] of Object.entries(report.timings)) console.log(`  ${k}: ${v}s`);
+    const agentReport = existsSync(join(results, 'report-agent.json')) ? JSON.parse(readFileSync(join(results, 'report-agent.json'), 'utf8')) : null;
+    for (const r of [report, agentReport]) if (r) for (const [k, v] of Object.entries(r.timings)) console.log(`  ${r.phase ?? 'admin'} ${k}: ${v}s`);
     process.exitCode = code;
   } finally {
     await stopRecording?.();

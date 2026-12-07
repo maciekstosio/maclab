@@ -1,0 +1,9 @@
+{
+  "cmd": "/usr/bin/dscl . -read /Users/agent UniqueID",
+  "code": 56,
+  "stdout": "",
+  "stderr": "<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)\n",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "Real output for a user that does not exist (captured for another name)."
+}

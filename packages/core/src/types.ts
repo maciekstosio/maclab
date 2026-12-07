@@ -13,6 +13,19 @@ export interface ExecOptions {
   env?: Record<string, string>;
 }
 
+export interface AdminExecOptions extends ExecOptions {
+  /** Shown in the password prompt: "maclab needs your password to <reason>". */
+  reason?: string;
+  /** This user's admin password, already asked for by maclab: no second prompt. */
+  password?: string;
+  /**
+   * Values the script needs but that must never appear on a command line (ps).
+   * Written to 0600 files in a private temp folder; the script reads them from
+   * "$MACLAB_SECRETS/<key>". Deleted when the script ends.
+   */
+  secrets?: Record<string, string>;
+}
+
 /** The only way maclab touches the Mac. Real (`system-node`) or mock. */
 export interface System {
   /** real: changes the Mac. readonly: refuses changes (hybrid). null: refuses everything (tests). */
@@ -20,8 +33,16 @@ export interface System {
   readonly user: string;
   readonly home: string;
   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
-  /** Runs a shell script as root with one password prompt. */
-  execAsAdmin(script: string, opts?: ExecOptions & { reason?: string }): Promise<ExecResult>;
+  /**
+   * Runs a shell script as root with one password prompt. After unlock(), runs
+   * it with those administrator credentials instead (no prompt).
+   */
+  execAsAdmin(script: string, opts?: AdminExecOptions): Promise<ExecResult>;
+  /**
+   * Standard user: checks an administrator's name + password and keeps them for
+   * later execAsAdmin calls (like System Settings' lock). False if they're wrong.
+   */
+  unlock?(name: string, password: string): Promise<boolean>;
   download(url: string, dest: string, onProgress: (fraction: number) => void): Promise<void>;
   /** Base64 SHA-512 of a file (electron-builder's latest-mac.yml format). */
   sha512Base64(path: string): Promise<string>;
@@ -39,12 +60,21 @@ export interface System {
   setPasswordProvider?(fn: ((reason: string) => Promise<string | null>) | null): void;
 }
 
-export type ScreenId = 'preset' | 'essentials' | 'tailscale' | 'remote' | 'runner' | 'accounts' | 'connect' | 'ready';
+export type ScreenId = 'preset' | 'essentials' | 'tailscale' | 'remote' | 'agent' | 'runner' | 'accounts' | 'connect' | 'ready';
 
-export const FLOW: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote', 'runner', 'accounts', 'connect', 'ready'];
+/** Every screen, in order. Each role/choice walks a part of it (see flowFor). */
+export const FLOW: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote', 'agent', 'runner', 'accounts', 'connect', 'ready'];
+
+/** Machine-wide screens: admin's part of the setup. */
+export const MACHINE_SCREENS: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote'];
 
 export type PresetId = 'gui-host' | 'secure';
 export type RunnerId = 'orca' | 't3code';
+/** create: a standard `agent` account runs the AI tools. self: this account does everything. */
+export type AgentChoice = 'create' | 'self';
+/** admin: in the admin group (manages the Mac). standard: everyone else. */
+export type Role = 'admin' | 'standard';
+export const ROLES: Role[] = ['admin', 'standard'];
 
 export type StepStatus =
   | { kind: 'unknown' }
@@ -82,13 +112,20 @@ export interface CheckResult {
 export interface Choices {
   preset: PresetId | null;
   runner: RunnerId | null;
+  agent: AgentChoice | null;
 }
 
 export interface StepContext {
   sys: System;
   choices: Choices;
+  /** Who runs maclab: decides where per-user things go and how admin work runs. */
+  role: Role;
   log(line: string): void;
   progress(phase: 'downloading' | 'installing' | 'applying' | 'waiting', fraction?: number): void;
+  /** Asks for a new account's password, typed twice (validated by the engine). null: cancelled. */
+  askNewPassword?(account: string): Promise<string | null>;
+  /** Asks for this user's own administrator password in maclab's dialog. null: cancelled. */
+  askPassword?(reason: string): Promise<string | null>;
 }
 
 export interface Guide {
@@ -121,11 +158,15 @@ export interface StepDef {
   /** Skipped for this preset/runner. */
   appliesTo?(choices: Choices): boolean;
   /** Shell lines shown under "Show commands" (and run for admin batches). */
-  commands?(choices: Choices, sys: System): string[];
-  /** Run as part of one admin script (preset screen). */
+  commands?(choices: Choices, sys: System, role: Role): string[];
+  /** Needs administrator rights. Without apply: run as part of one admin script (preset screen). */
   admin?: boolean;
   /** Its apply asks for the administrator password (shown, and simulated, as such). */
   password?: boolean;
+  /** Installs with Homebrew, which only its owner (an admin) may run. */
+  brew?: boolean;
+  /** Its apply first asks for a new password for this account (simulated as such). */
+  newPasswordFor?: string;
   check(ctx: StepContext): Promise<CheckResult>;
   apply?(ctx: StepContext): Promise<void>;
   guide?: Guide;
@@ -141,6 +182,8 @@ export interface StepView {
   goal: string | null;
   mode: StepMode;
   admin: boolean;
+  /** Needs an admin, and this is a standard user who hasn't unlocked: greyed "Managed by admin". */
+  managed: boolean;
   status: StepStatus;
   /** What the real check said (hybrid), when it ran. */
   real: CheckResult | null;
@@ -151,10 +194,26 @@ export interface StepView {
   actionLabel?: string;
 }
 
-export interface Prompt {
-  kind: 'password';
-  reason: string;
+/**
+ * password:     this user's administrator password.
+ * new-password: a new account's password, typed twice (min 8 characters).
+ * admin-login:  an administrator's name + password (Unlock, for standard users).
+ * `error` explains why the last answer was refused; the prompt stays open.
+ */
+export type Prompt =
+  | { kind: 'password'; reason: string; error?: string }
+  | { kind: 'new-password'; reason: string; account: string; error?: string }
+  | { kind: 'admin-login'; reason: string; name: string; error?: string };
+
+export interface PromptAnswer {
+  password: string;
+  /** new-password: the second copy. */
+  confirm?: string;
+  /** admin-login: the administrator's account name. */
+  name?: string;
 }
+
+export const MIN_PASSWORD_LENGTH = 8;
 
 export interface ConnectInfo {
   tailscaleName: string | null;
@@ -163,8 +222,15 @@ export interface ConnectInfo {
 
 export interface ViewState {
   mode: Mode;
+  /** Whether this user can administer the Mac (from `id -Gn`, or --role). */
+  role: Role;
+  /** Standard user: the administrator who unlocked maclab, if any. */
+  unlockedAs: string | null;
   screen: ScreenId;
+  /** The wizard's screens for this role and these choices (sidebar, progress). */
   flow: ScreenId[];
+  /** Standard user: machine-wide screens they can look at (greyed, Unlock). Empty for admins. */
+  managedScreens: ScreenId[];
   choices: Choices;
   steps: StepView[];
   /** Every step on every screen (the override panel). Empty in real mode. */
@@ -183,6 +249,8 @@ export interface ViewState {
 export type Intent =
   | { type: 'choosePreset'; preset: PresetId }
   | { type: 'chooseRunner'; runner: RunnerId }
+  | { type: 'chooseAgent'; agent: AgentChoice }
+  | { type: 'unlock' }
   | { type: 'applyAll' }
   | { type: 'runStep'; id: string }
   | { type: 'retry'; id: string }
@@ -195,5 +263,5 @@ export type Intent =
   | { type: 'goto'; screen: ScreenId }
   | { type: 'override'; id: string; value: Override | null }
   | { type: 'overrideAll'; value: Override | null }
-  | { type: 'submitPassword'; password: string }
+  | ({ type: 'submitPassword' } & PromptAnswer)
   | { type: 'cancelPrompt' };

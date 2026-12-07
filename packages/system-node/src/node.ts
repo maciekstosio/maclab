@@ -1,17 +1,30 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { access, appendFile, mkdir, mkdtemp, readFile, writeFile, chmod } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { ExecOptions, ExecResult, System } from '@maclab/core';
+import type { AdminExecOptions, ExecOptions, ExecResult, System } from '@maclab/core';
 
 export interface NodeSystemOptions {
   /**
    * osascript: native macOS password dialog (GUI; needs a GUI session).
    * sudo:      password from the UI's own prompt, fed to `sudo -S` (TUI, works over SSH).
+   * After unlock() (a standard user can't sudo), both switch to credentials:
+   * AppleScript `do shell script … user name … password … with administrator
+   * privileges`, fed to osascript on stdin, never argv.
    */
   admin: 'osascript' | 'sudo';
+}
+
+/** An AppleScript string literal. */
+export function appleScriptString(s: string): string {
+  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** Runs a script file as root with an administrator's name + password, without a dialog. */
+export function adminAppleScript(file: string, name: string, password: string): string {
+  return `do shell script "/bin/bash " & quoted form of ${appleScriptString(file)} user name ${appleScriptString(name)} password ${appleScriptString(password)} with administrator privileges`;
 }
 
 const PATH = [
@@ -30,6 +43,8 @@ export class NodeSystem implements System {
   readonly user = userInfo().username;
   readonly home = homedir();
   private passwordProvider: ((reason: string) => Promise<string | null>) | null = null;
+  /** Set by unlock(): the administrator whose rights admin work runs with. */
+  private credentials: { name: string; password: string } | null = null;
 
   constructor(private readonly opts: NodeSystemOptions) {}
 
@@ -85,22 +100,68 @@ export class NodeSystem implements System {
     });
   }
 
-  async execAsAdmin(script: string, opts: ExecOptions & { reason?: string } = {}): Promise<ExecResult> {
+  async execAsAdmin(script: string, opts: AdminExecOptions = {}): Promise<ExecResult> {
+    // A private (0700) folder: the script, and each secret in its own 0600 file. Removed afterwards.
     const dir = await mkdtemp(join(tmpdir(), 'maclab-'));
-    const file = join(dir, 'admin.sh');
-    await writeFile(file, `#!/bin/bash\n${script}\n`, { mode: 0o700 });
-    await chmod(file, 0o700);
-    opts.onLine?.(`(as administrator) ${script.split('\n').filter((l) => l && l !== 'set -e').join(' ; ')}`);
+    try {
+      let preamble = '';
+      if (opts.secrets && Object.keys(opts.secrets).length) {
+        const secrets = join(dir, 'secrets');
+        await mkdir(secrets, { mode: 0o700 });
+        for (const [key, value] of Object.entries(opts.secrets)) {
+          if (!/^[\w.-]+$/.test(key)) throw new Error(`bad secret name ${key}`);
+          await writeFile(join(secrets, key), value, { mode: 0o600 });
+        }
+        preamble = `MACLAB_SECRETS='${secrets}'\n`;
+      }
+      const file = join(dir, 'admin.sh');
+      await writeFile(file, `#!/bin/bash\n${preamble}${script}\n`, { mode: 0o700 });
+      await chmod(file, 0o700);
+      opts.onLine?.(`(as administrator) ${script.split('\n').filter((l) => l && l !== 'set -e').join(' ; ')}`);
 
-    if (this.opts.admin === 'osascript') {
-      const prompt = `maclab needs your password to ${opts.reason ?? 'make changes'}.`;
-      const as = `do shell script "/bin/bash " & quoted form of "${file}" with prompt "${prompt.replace(/"/g, '\\"')}" with administrator privileges`;
-      return this.exec('/usr/bin/osascript', ['-e', as], opts);
+      // A standard user who unlocked: an administrator's name + password.
+      if (this.credentials) return await this.runWithCredentials(file, this.credentials.name, this.credentials.password, opts);
+      // maclab already asked for this user's password (sysadminctl needs it as well).
+      if (opts.password !== undefined) {
+        if (this.opts.admin === 'osascript') return await this.runWithCredentials(file, this.user, opts.password, opts);
+        return await this.sudo(file, opts.password, opts);
+      }
+      if (this.opts.admin === 'osascript') {
+        const prompt = `maclab needs your password to ${opts.reason ?? 'make changes'}.`;
+        const as = `do shell script "/bin/bash " & quoted form of ${appleScriptString(file)} with prompt ${appleScriptString(prompt)} with administrator privileges`;
+        return await this.exec('/usr/bin/osascript', ['-e', as], opts);
+      }
+      const pw = this.passwordProvider ? await this.passwordProvider(opts.reason ?? 'make changes') : null;
+      if (pw === null) return { code: 1, stdout: '', stderr: 'User canceled.' };
+      return await this.sudo(file, pw, opts);
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
-    const pw = this.passwordProvider ? await this.passwordProvider(opts.reason ?? 'make changes') : null;
-    if (pw === null) return { code: 1, stdout: '', stderr: 'User canceled.' };
+  }
+
+  private sudo(file: string, password: string, opts: ExecOptions): Promise<ExecResult> {
     // -k: never reuse a cached ticket silently; -S: password on stdin; -p '': no prompt text.
-    return this.exec('/usr/bin/sudo', ['-k', '-S', '-p', '', '/bin/bash', file], opts, `${pw}\n`);
+    return this.exec('/usr/bin/sudo', ['-k', '-S', '-p', '', '/bin/bash', file], opts, `${password}\n`);
+  }
+
+  /** The AppleScript (password inside) goes to osascript on stdin, so it never shows in `ps`. */
+  private runWithCredentials(file: string, name: string, password: string, opts: ExecOptions): Promise<ExecResult> {
+    return this.exec('/usr/bin/osascript', [], opts, adminAppleScript(file, name, password));
+  }
+
+  /** Checks an administrator's name + password by running /usr/bin/true with them; keeps them if they work. */
+  async unlock(name: string, password: string): Promise<boolean> {
+    const dir = await mkdtemp(join(tmpdir(), 'maclab-'));
+    try {
+      const file = join(dir, 'check.sh');
+      await writeFile(file, '#!/bin/bash\n/usr/bin/true\n', { mode: 0o700 });
+      const r = await this.runWithCredentials(file, name, password, { timeoutMs: 60_000 });
+      if (r.code !== 0) return false;
+      this.credentials = { name, password };
+      return true;
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   async download(url: string, dest: string, onProgress: (f: number) => void): Promise<void> {

@@ -16,7 +16,7 @@ async function main() {
   // The TUI asks for the admin password itself and passes it to sudo (works over SSH).
   const sys: System =
     opts.mode === 'real' ? new NodeSystem({ admin: 'sudo' }) : opts.mode === 'hybrid' ? new ReadOnlySystem() : new NullSystem();
-  const engine = new Engine(sys, { mode: opts.mode, overrides: opts.overrides, speed: opts.speed, pollMs: opts.print ? 0 : undefined });
+  const engine = new Engine(sys, { mode: opts.mode, overrides: opts.overrides, speed: opts.speed, role: opts.role ?? undefined, pollMs: opts.print ? 0 : undefined });
   await engine.start();
   if (opts.screen) await engine.dispatch({ type: 'goto', screen: opts.screen });
 

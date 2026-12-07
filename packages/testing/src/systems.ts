@@ -1,4 +1,4 @@
-import type { ExecOptions, ExecResult, System } from '@maclab/core';
+import type { AdminExecOptions, ExecOptions, ExecResult, System } from '@maclab/core';
 
 const USER = 'admin';
 const HOME = '/Users/admin';
@@ -79,6 +79,11 @@ export class RecordingSystem implements System {
   readonly home = HOME;
   readonly calls: string[] = [];
   readonly files = new Map<string, string>();
+  /** Each execAsAdmin's secrets (kept apart from `calls`, which stand for what `ps` could see). */
+  readonly secrets: Record<string, string>[] = [];
+  /** unlock(): the accepted administrator; `badPassword` is refused. */
+  unlockedAs: string | null = null;
+  badPassword = 'wrong';
   private tmp = 0;
   private passwordProvider: ((reason: string) => Promise<string | null>) | null = null;
 
@@ -94,11 +99,19 @@ export class RecordingSystem implements System {
     for (const l of r.stdout.split('\n')) if (l.trim()) opts.onLine?.(l);
     return r;
   }
-  async execAsAdmin(script: string, opts: ExecOptions & { reason?: string } = {}): Promise<ExecResult> {
+  async execAsAdmin(script: string, opts: AdminExecOptions = {}): Promise<ExecResult> {
     this.calls.push(`(admin) ${script}`);
-    if (this.passwordProvider && (await this.passwordProvider(opts.reason ?? '')) === null)
+    if (opts.secrets) this.secrets.push(opts.secrets);
+    // Unlocked, or given the password already: no prompt (as NodeSystem).
+    if (!this.unlockedAs && opts.password === undefined && this.passwordProvider && (await this.passwordProvider(opts.reason ?? '')) === null)
       return { code: 1, stdout: '', stderr: 'User canceled.' };
     return { code: 0, stdout: '', stderr: '' };
+  }
+  async unlock(name: string, password: string): Promise<boolean> {
+    this.calls.push(`unlock ${name}`);
+    if (password === this.badPassword) return false;
+    this.unlockedAs = name;
+    return true;
   }
   setPasswordProvider(fn: ((reason: string) => Promise<string | null>) | null): void {
     this.passwordProvider = fn;

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { PATHS, claudePath } from '@maclab/core';
+import { AGENT_ACCOUNT, PATHS, claudePath } from '@maclab/core';
 import { NodeSystem } from '@maclab/system-node';
 import { FIXTURE_DIR, redact, type Fixture } from '../src/fixtures';
 
@@ -51,6 +51,12 @@ const COMMANDS: Record<string, [string, string[]]> = {
   'tailscale-status': [PATHS.tailscaleCli, ['status', '--json']],
   'nc-22': [PATHS.nc, ['-z', '-G', '1', '127.0.0.1', '22']],
   'nc-5900': [PATHS.nc, ['-z', '-G', '1', '127.0.0.1', '5900']],
+  // Role and the agent account. Careful on a Mac whose own user is named "agent": redaction renames it.
+  'id-Gn': [PATHS.id, ['-Gn']],
+  'dscl-agent': [PATHS.dscl, ['.', '-read', `/Users/${AGENT_ACCOUNT}`, 'UniqueID']],
+  'dseditgroup-agent-admin': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'admin']],
+  'dseditgroup-agent-access_ssh': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'com.apple.access_ssh']],
+  'dseditgroup-agent-access_screensharing': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'com.apple.access_screensharing']],
   // Read-only, but slow and asks Apple's servers: lists available updates.
   'softwareupdate-list': [PATHS.softwareupdate, ['--list']],
 };

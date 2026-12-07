@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/dscl . -read /Users/agent UniqueID",
+  "code": 0,
+  "stdout": "UniqueID: 502\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

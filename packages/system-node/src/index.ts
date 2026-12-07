@@ -1,2 +1,2 @@
-export { NodeSystem, type NodeSystemOptions } from './node';
+export { NodeSystem, adminAppleScript, appleScriptString, type NodeSystemOptions } from './node';
 export { ReadOnlySystem } from './readonly';
