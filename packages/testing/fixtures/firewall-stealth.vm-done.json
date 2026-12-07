@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/libexec/ApplicationFirewall/socketfilterfw --getstealthmode",
+  "code": 0,
+  "stdout": "Firewall stealth mode is off\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

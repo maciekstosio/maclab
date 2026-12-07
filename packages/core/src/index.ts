@@ -3,7 +3,7 @@ export * from './engine';
 export { PRESETS } from './steps/preset';
 export { RUNNERS, LAUNCH_AGENT_LABEL } from './steps/runner';
 export { presetSteps } from './steps/preset';
-export { essentialSteps } from './steps/essentials';
+export { essentialSteps, latestCltLabel } from './steps/essentials';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
 export { PATHS, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';

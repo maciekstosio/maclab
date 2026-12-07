@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/brew --version",
+  "code": 0,
+  "stdout": "Homebrew 7.0.19\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

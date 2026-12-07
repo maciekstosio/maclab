@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/brew --version",
+  "code": 127,
+  "stdout": "",
+  "stderr": "ENOENT: no such file or directory, posix_spawn '/opt/homebrew/bin/brew'",
+  "source": "real",
+  "macos": "26.6.2"
+}

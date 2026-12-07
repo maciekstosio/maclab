@@ -1,0 +1,8 @@
+{
+  "cmd": "/Applications/Tailscale.app/Contents/MacOS/Tailscale version",
+  "code": 127,
+  "stdout": "",
+  "stderr": "ENOENT: no such file or directory, posix_spawn '/Applications/Tailscale.app/Contents/MacOS/Tailscale'",
+  "source": "real",
+  "macos": "26.6.2"
+}

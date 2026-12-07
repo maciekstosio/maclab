@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser",
+  "code": 0,
+  "stdout": "admin\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

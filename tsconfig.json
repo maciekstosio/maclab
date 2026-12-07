@@ -12,5 +12,5 @@
     "lib": ["ES2022", "DOM"],
     "types": ["bun"]
   },
-  "include": ["packages/*/src", "apps/*/src"]
+  "include": ["packages/*/src", "packages/*/scripts", "packages/testing/e2e", "apps/*/src"]
 }

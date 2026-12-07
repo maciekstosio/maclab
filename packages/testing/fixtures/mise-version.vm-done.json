@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/mise --version",
+  "code": 0,
+  "stdout": "2026.12.4 macos-arm64 (2026-12-06)\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

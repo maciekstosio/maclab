@@ -1,6 +1,6 @@
 // What each install would run, recorded instead of executed.
 import { describe, expect, test } from 'bun:test';
-import { ALL_STEPS, PATHS, parseLatestMacYml, type Choices, type StepContext } from '@maclab/core';
+import { ALL_STEPS, PATHS, latestCltLabel, parseLatestMacYml, type Choices, type StepContext } from '@maclab/core';
 import { fixture } from './fixtures';
 import { RecordingSystem } from './systems';
 
@@ -21,13 +21,21 @@ async function apply(id: string, sys: RecordingSystem, choices: Choices = { pres
 const ok = { code: 0, stdout: '', stderr: '' };
 
 describe('essentials', () => {
-  test('Command Line Tools: picks the newest label from softwareupdate and installs it as admin', async () => {
-    const list = fixture('softwareupdate-list.clt');
+  test('Command Line Tools: picks the newest label from real softwareupdate output (VM) and installs it as admin', async () => {
+    const list = fixture('softwareupdate-list.vm-clt');
     const sys = new RecordingSystem((cmd) => (cmd === PATHS.softwareupdate ? { code: 0, stdout: list.stdout, stderr: '' } : ok));
     await apply('tool.clt', sys);
     expect(sys.calls).toContain(`${PATHS.softwareupdate} --list`);
     const admin = sys.calls.find((c) => c.startsWith('(admin)'))!;
-    expect(admin).toContain("--install 'Command Line Tools for Xcode-27.2'");
+    expect(admin).toContain("--install 'Command Line Tools for Xcode 26.6-26.6'");
+  });
+
+  test('Command Line Tools label: both formats, numeric version order', () => {
+    const list = (...labels: string[]) => labels.map((l) => `* Label: ${l}\n\tTitle: x, Version: 1, Size: 1KiB, Recommended: YES, `).join('\n');
+    expect(latestCltLabel(list('Command Line Tools for Xcode-16.3', 'Command Line Tools for Xcode-16.4'))).toBe('Command Line Tools for Xcode-16.4');
+    expect(latestCltLabel(list('Command Line Tools for Xcode 26.10-26.10', 'Command Line Tools for Xcode 26.9-26.9'))).toBe('Command Line Tools for Xcode 26.10-26.10');
+    expect(latestCltLabel(list('Command Line Tools for Xcode-16.4', 'Command Line Tools for Xcode 26.6-26.6', 'macOS 27.2.1-26B131'))).toBe('Command Line Tools for Xcode 26.6-26.6');
+    expect(latestCltLabel(list('Safari27.2TahoeAuto-27.2'))).toBeNull();
   });
 
   test('Command Line Tools: real "No new software" output gives a clear error', async () => {
@@ -105,7 +113,7 @@ describe('preset admin batch', () => {
   test('GUI host runs pmset and the firewall as one admin script; Secure adds stealth', async () => {
     const { Engine } = await import('@maclab/core');
     for (const [preset, stealth] of [['gui-host', false], ['secure', true]] as const) {
-      const sys = new RecordingSystem((cmd) => (cmd === PATHS.pmset ? { code: 0, stdout: 'sleep 1', stderr: '' } : { code: 1, stdout: '', stderr: '' }));
+      const sys = new RecordingSystem((cmd) => (cmd === PATHS.pmset ? { code: 0, stdout: ' sleep 1\n autorestart 0\n', stderr: '' } : { code: 1, stdout: '', stderr: '' }));
       const engine = new Engine(sys, { pollMs: 0 });
       engine.subscribe((v) => {
         if (v.prompt) queueMicrotask(() => void engine.dispatch({ type: 'submitPassword', password: 'x' }));

@@ -15,7 +15,8 @@
     "gui": "bun run --cwd apps/desktop start",
     "gui:hybrid": "bun run --cwd apps/desktop start -- --hybrid",
     "gui:test": "bun run --cwd apps/desktop start -- --test",
-    "capture": "bun packages/testing/scripts/capture.ts"
+    "capture": "bun packages/testing/scripts/capture.ts",
+    "e2e": "bun packages/testing/e2e/vm.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

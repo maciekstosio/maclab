@@ -3,3 +3,5 @@ node_modules/
 dist/
 .shots/
 *.tsbuildinfo
+packages/testing/e2e/results/
+packages/testing/e2e/.build/

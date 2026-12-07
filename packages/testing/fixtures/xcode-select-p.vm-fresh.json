@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/xcode-select -p",
+  "code": 2,
+  "stdout": "",
+  "stderr": "xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --switch path/to/Xcode.app` to set one (or see `man xcode-select`)\n",
+  "source": "real",
+  "macos": "26.6.2"
+}

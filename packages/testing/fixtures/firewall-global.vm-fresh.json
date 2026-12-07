@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate",
+  "code": 0,
+  "stdout": "Firewall is disabled. (State = 0)\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

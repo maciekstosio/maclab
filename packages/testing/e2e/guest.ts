@@ -1,0 +1,157 @@
+// Runs INSIDE a throwaway macOS VM: the real engine with the real NodeSystem,
+// walking the whole flow like a person would. Never run this on your own Mac.
+//
+//   maclab-e2e --i-am-a-vm --password <admin pw> [--runner orca|t3code] [--out report.json]
+//
+// Compiled to a single binary by vm.ts (a fresh Mac has no Node/Bun).
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { Engine, type Intent, type RunnerId, type StepView, type ViewState } from '@maclab/core';
+import { NodeSystem } from '@maclab/system-node';
+
+const arg = (name: string) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : undefined;
+};
+if (!process.argv.includes('--i-am-a-vm')) {
+  console.error('maclab-e2e changes system settings and installs software. Run it only in a throwaway VM (--i-am-a-vm).');
+  process.exit(2);
+}
+// Hard stop on a physical Mac, whatever the flags say.
+if (execFileSync('/usr/sbin/sysctl', ['-n', 'kern.hv_vmm_present']).toString().trim() !== '1') {
+  console.error('maclab-e2e: this is not a virtual machine. Refusing.');
+  process.exit(2);
+}
+const password = arg('password') ?? process.env.MACLAB_E2E_PASSWORD;
+if (!password) throw new Error('--password required');
+const runner = (arg('runner') ?? 'orca') as RunnerId;
+const out = arg('out') ?? '/tmp/maclab-e2e.json';
+
+type Check = { step: string; want: string; got: string; detail?: string; ok: boolean; log?: string[] };
+const report = {
+  macos: execFileSync('/usr/bin/sw_vers', ['-productVersion']).toString().trim(),
+  runner,
+  started: new Date().toISOString(),
+  initial: {} as Record<string, string>,
+  checks: [] as Check[],
+  notes: [] as string[],
+  timings: {} as Record<string, number>,
+  ok: false,
+};
+
+const sys = new NodeSystem({ admin: 'sudo' });
+const engine = new Engine(sys, { mode: 'real', pollMs: 0 });
+let view!: ViewState;
+const prompts: string[] = [];
+engine.subscribe((v) => {
+  view = v;
+  if (v.prompt) {
+    prompts.push(v.prompt.reason);
+    queueMicrotask(() => void engine.dispatch({ type: 'submitPassword', password }));
+  }
+});
+
+const send = (i: Intent) => engine.dispatch(i);
+const step = (id: string): StepView => {
+  const s = view.steps.find((x) => x.id === id);
+  if (!s) throw new Error(`step ${id} not on screen ${view.screen}`);
+  return s;
+};
+const statusText = (s: StepView) => {
+  const st = s.status as { kind: string; detail?: string; reason?: string };
+  return st.detail ?? st.reason;
+};
+function expectStatus(id: string, want: string) {
+  const s = step(id);
+  const ok = s.status.kind === want;
+  report.checks.push({ step: id, want, got: s.status.kind, detail: statusText(s), ok, ...(ok ? {} : { log: s.log.slice(-40) }) });
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${id}: ${s.status.kind}${ok ? '' : ` (want ${want})`} ${statusText(s) ?? ''}`);
+}
+async function timed<T>(name: string, f: () => Promise<T>): Promise<T> {
+  const t = Date.now();
+  try {
+    return await f();
+  } finally {
+    report.timings[name] = Math.round((Date.now() - t) / 1000);
+    console.log(`-- ${name}: ${report.timings[name]}s`);
+  }
+}
+async function next(screen: string) {
+  if (view.canNext) await send({ type: 'next' });
+  else await send({ type: 'skip' });
+  if (view.screen !== screen) throw new Error(`expected screen ${screen}, on ${view.screen}`);
+}
+/** The "person" for guided steps: does in Terminal what they'd do in System Settings. */
+function sudo(args: string[]) {
+  execFileSync('/usr/bin/sudo', ['-S', '-p', '', ...args], { input: `${password}\n`, stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
+async function main() {
+  await engine.start();
+  for (const s of view.allSteps.length ? view.allSteps : view.steps) report.initial[s.id] = s.status.kind;
+
+  // 1. Preset
+  await send({ type: 'choosePreset', preset: 'gui-host' });
+  report.initial = { ...report.initial, ...Object.fromEntries(view.steps.map((s) => [s.id, s.status.kind])) };
+  await timed('preset', () => send({ type: 'applyAll' }));
+  for (const id of ['preset.sleep', 'preset.autorestart', 'preset.firewall', 'preset.screensaver']) expectStatus(id, 'done');
+  // FileVault / auto-login are guided; the vanilla image has FileVault off and auto-login on.
+  expectStatus('preset.filevault', 'done');
+  expectStatus('preset.autologin', 'done');
+  await next('essentials');
+
+  // 2. Essentials — real installs.
+  await timed('essentials', () => send({ type: 'applyAll' }));
+  for (const s of view.steps) if (s.status.kind !== 'done') await timed(`retry ${s.id}`, () => send({ type: 'retry', id: s.id }));
+  for (const id of ['tool.clt', 'tool.homebrew', 'tool.gh', 'tool.mise', 'tool.tailscale', 'tool.claude', 'tool.codex']) expectStatus(id, 'done');
+  await next('tailscale');
+
+  // 3. Tailscale — needs a real account; only check it's detected as not connected and opens.
+  await send({ type: 'refresh' });
+  expectStatus('tailscale.connected', 'missing');
+  await send({ type: 'open', id: 'tailscale.connected' });
+  await next('remote');
+
+  // 4. Remote access — the person turns Screen Sharing on.
+  await send({ type: 'refresh' });
+  expectStatus('remote.ssh', 'done'); // the VM is driven over SSH
+  if (step('remote.screensharing').status.kind !== 'done') {
+    try {
+      sudo(['/bin/launchctl', 'enable', 'system/com.apple.screensharing']);
+      sudo(['/bin/launchctl', 'bootstrap', 'system', '/System/Library/LaunchDaemons/com.apple.screensharing.plist']);
+    } catch (e) {
+      report.notes.push(`enabling Screen Sharing from the CLI: ${(e as Error).message.split('\n')[0]}`);
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+    await send({ type: 'refresh' });
+  }
+  expectStatus('remote.screensharing', 'done');
+  await next('runner');
+
+  // 5. Runner — GitHub release download, sha512 check, install, open at login.
+  await send({ type: 'chooseRunner', runner });
+  await timed('runner', () => send({ type: 'applyAll' }));
+  for (const s of view.steps) expectStatus(s.id, 'done');
+  await next('accounts');
+
+  // 6. Accounts — logins need a person in a browser; check they're detected as logged out.
+  await send({ type: 'refresh' });
+  for (const s of view.steps) expectStatus(s.id, 'missing');
+  await next('connect');
+  await next('ready');
+
+  report.notes.push(`password prompts: ${prompts.join(' | ')}`);
+  report.ok = report.checks.every((c) => c.ok);
+}
+
+main()
+  .catch((e) => {
+    report.notes.push(`crashed: ${(e as Error).stack ?? e}`);
+    console.error(e);
+  })
+  .finally(() => {
+    engine.stop();
+    writeFileSync(out, JSON.stringify(report, null, 2) + '\n');
+    console.log(`\n${report.ok ? 'PASS' : 'FAIL'} — report: ${out}`);
+    process.exit(report.ok ? 0 : 1);
+  });

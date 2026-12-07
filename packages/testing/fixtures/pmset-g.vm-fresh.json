@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/pmset -g",
+  "code": 0,
+  "stdout": "System-wide power settings:\nCurrently in use:\n powernap             1\n sleep                0 (sleep prevented by com.apple.geod, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, runningboardd, powerd)\n Sleep On Power Button 1\n ttyskeepawake        1\n tcpkeepalive         1\n disksleep            0\n standby              0\n displaysleep         0\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

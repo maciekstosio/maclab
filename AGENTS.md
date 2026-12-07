@@ -33,6 +33,7 @@ bun run gui:hybrid -- --panel                             # Electron GUI with ov
 bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI, screenshots in apps/desktop/.shots
 MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
 bun run capture --label <name>                            # record read-only command output as fixtures
+bun run e2e                                               # real run in a throwaway Tart VM (needs tart + Local Network access)
 ```
 
 Real mode (`bun run tui`, `bun run gui`) only *checks* until you press Apply /

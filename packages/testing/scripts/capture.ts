@@ -3,6 +3,7 @@
 //
 //   bun packages/testing/scripts/capture.ts            # write fixtures (review the diff before committing!)
 //   bun packages/testing/scripts/capture.ts --label vm-fresh   # name suffix, e.g. from a fresh VM
+//   … --out <dir>                                             # write elsewhere (the VM run does)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
@@ -13,6 +14,8 @@ import { FIXTURE_DIR, redact, type Fixture } from '../src/fixtures';
 
 const labelArg = process.argv.indexOf('--label');
 const label = labelArg > 0 ? `.${process.argv[labelArg + 1]}` : '';
+const outArg = process.argv.indexOf('--out');
+const OUT = outArg > 0 ? process.argv[outArg + 1]! : FIXTURE_DIR;
 const home = homedir();
 const sys = new NodeSystem({ admin: 'sudo' });
 const macos = execFileSync('/usr/bin/sw_vers', ['-productVersion']).toString().trim();
@@ -44,6 +47,7 @@ const COMMANDS: Record<string, [string, string[]]> = {
   'claude-version': [claudePath(home), ['--version']],
   'claude-auth-status': [claudePath(home), ['auth', 'status']],
   'tailscale-version': [PATHS.tailscaleCli, ['version']],
+  'tailscale-app-version': [PATHS.defaults, ['read', `${PATHS.tailscaleApp}/Contents/Info`, 'CFBundleShortVersionString']],
   'tailscale-status': [PATHS.tailscaleCli, ['status', '--json']],
   'nc-22': [PATHS.nc, ['-z', '-G', '1', '127.0.0.1', '22']],
   'nc-5900': [PATHS.nc, ['-z', '-G', '1', '127.0.0.1', '5900']],
@@ -73,7 +77,7 @@ function trimRelease(text: string): string {
   return JSON.stringify({ tag_name: j.tag_name, assets: j.assets.map((a) => ({ name: a.name, browser_download_url: a.browser_download_url })) }, null, 2);
 }
 
-mkdirSync(FIXTURE_DIR, { recursive: true });
+mkdirSync(OUT, { recursive: true });
 for (const [name, [cmd, args]] of Object.entries(COMMANDS)) {
   const r = await sys.exec(cmd, args, { timeoutMs: 120_000 });
   const stdout = name === 'tailscale-status' ? trimTailscale(r.stdout) : r.stdout;
@@ -85,14 +89,14 @@ for (const [name, [cmd, args]] of Object.entries(COMMANDS)) {
     source: 'real',
     macos,
   };
-  writeFileSync(join(FIXTURE_DIR, `${name}${label}.json`), JSON.stringify(f, null, 2) + '\n');
+  writeFileSync(join(OUT, `${name}${label}.json`), JSON.stringify(f, null, 2) + '\n');
   console.log(`${name}${label}: exit ${r.code}`);
 }
 for (const [name, url] of Object.entries(PAGES)) {
   const text = await sys.fetchText(url);
   const body = name.startsWith('github-') ? trimRelease(text) : text;
   const f: Fixture = { cmd: `GET ${url}`, code: 0, stdout: body, stderr: '', source: 'real', macos };
-  writeFileSync(join(FIXTURE_DIR, `${name}.json`), JSON.stringify(f, null, 2) + '\n');
+  writeFileSync(join(OUT, `${name}.json`), JSON.stringify(f, null, 2) + '\n');
   console.log(`${name}: ${body.length} bytes`);
 }
-console.log(`\nWrote ${FIXTURE_DIR}. Review the diff for anything personal before committing.`);
+console.log(`\nWrote ${OUT}. Review the diff for anything personal before committing.`);

@@ -34,8 +34,7 @@ export const essentialSteps: StepDef[] = [
       ctx.progress('downloading');
       await must(ctx, '/usr/bin/touch', [flag]);
       const list = await must(ctx, PATHS.softwareupdate, ['--list'], 5 * 60_000);
-      const labels = [...list.stdout.matchAll(/\*\s*Label:\s*(Command Line Tools for Xcode-[\d.]+)/g)].map((m) => m[1]!);
-      const label = labels.sort().pop();
+      const label = latestCltLabel(list.stdout);
       if (!label) throw new Error('softwareupdate did not offer Command Line Tools');
       ctx.progress('installing');
       const r = await ctx.sys.execAsAdmin(`${PATHS.softwareupdate} --install '${label}' --verbose\nrm -f ${flag}`, {
@@ -111,6 +110,12 @@ export const essentialSteps: StepDef[] = [
     dependsOn: ['tool.homebrew'],
     commands: () => [`${PATHS.brew} install --cask tailscale-app`],
     async check(ctx) {
+      // The app's binary can't run outside the desktop session (e.g. over SSH):
+      // read the bundle's version instead of executing it.
+      if (await ctx.sys.exists(PATHS.tailscaleApp)) {
+        const r = await probe(ctx, PATHS.defaults, ['read', `${PATHS.tailscaleApp}/Contents/Info`, 'CFBundleShortVersionString']);
+        return { ok: true, detail: r.code === 0 && r.stdout.trim() ? r.stdout.trim() : 'installed' };
+      }
       const cli = await tailscaleCli(ctx);
       if (!cli) return { ok: false, detail: 'not installed' };
       const v = await version(ctx, cli, ['version']);
@@ -148,3 +153,17 @@ export const essentialSteps: StepDef[] = [
     apply: (ctx) => brewInstall(ctx, ['--cask', 'codex']),
   },
 ];
+
+/**
+ * Newest "Command Line Tools" label from `softwareupdate --list`. Formats seen:
+ * `Command Line Tools for Xcode-16.4` and `Command Line Tools for Xcode 26.6-26.6`.
+ */
+export function latestCltLabel(list: string): string | null {
+  const labels = [...list.matchAll(/^\s*\*\s*Label:\s*(Command Line Tools[^\n]*?)\s*$/gm)].map((m) => m[1]!);
+  const version = (l: string) => (l.match(/(\d+(?:\.\d+)*)/)?.[1] ?? '0').split('.').map(Number);
+  const cmp = (a: number[], b: number[]) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
+    return 0;
+  };
+  return labels.sort((a, b) => cmp(version(a), version(b))).pop() ?? null;
+}

@@ -320,8 +320,14 @@ Layers, cheapest first (`bun test packages`):
   app (test mode) with Playwright and writes `.shots/drive-*.png`.
   Single screens: `MACLAB_SCREENSHOT=out.png electron apps/desktop --test --as done --screen connect`.
 - **TUI:** `maclab --test --as flaky --screen essentials --print`.
-- **Real machine:** end-to-end in a throwaway macOS VM (Tart: clone a clean
-  image per run, drive the engine over SSH) — never on the development Mac.
+- **Real machine:** `bun run e2e` (`packages/testing/e2e/`). Clones a clean
+  Tart image (`macos-tahoe-vanilla`, admin/admin, SSH on), copies in compiled
+  `maclab-e2e` + `maclab-capture` binaries (a fresh Mac has no Node), captures
+  fixtures, runs the whole flow in **real** mode — the binary plays the person
+  for guided steps and refuses to run unless `kern.hv_vmm_present` is 1 —
+  captures again, copies back `report.json` + fixtures to `e2e/results/`, deletes
+  the VM. Tailscale and logins need accounts, so they're only checked as
+  "missing". The host app running it needs **Local Network** permission.
   Fresh-VM captures replace the synthetic fixtures.
 
 ## 8. Decisions log

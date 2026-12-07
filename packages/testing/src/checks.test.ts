@@ -1,7 +1,7 @@
 // Every check, run against recorded command output (fixtures/). "real" fixtures
 // came from a real Mac; "synthetic" ones are hand-written until a VM capture replaces them.
 import { describe, expect, test } from 'bun:test';
-import { ALL_STEPS, PATHS, claudePath, type Choices, type StepContext } from '@maclab/core';
+import { ALL_STEPS, PATHS, claudePath, isReadOnlyCommand, type Choices, type StepContext } from '@maclab/core';
 import { fixture } from './fixtures';
 import { RecordingSystem } from './systems';
 
@@ -42,6 +42,8 @@ describe('preset checks', () => {
     expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g' }))).toMatchObject({ ok: true });
     expect(await check('preset.sleep', answering({ [PMSET]: 'pmset-g.fresh' }))).toMatchObject({ ok: false });
     expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g.fresh' }))).toMatchObject({ ok: false });
+    // A VM (and some Macs) have no autorestart setting at all: nothing to do.
+    expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g.vm-fresh' }))).toEqual({ ok: true, detail: 'Not available on this Mac' });
   });
 
   test('firewall: on, off, and stealth for the Secure preset', async () => {
@@ -97,6 +99,15 @@ describe('essentials checks', () => {
     expect((await check('tool.tailscale', app)).ok).toBe(true);
     const brew = new RecordingSystem((c) => (c === PATHS.tailscaleBrewCli ? { code: 0, stdout: '1.104.7\n', stderr: '' } : undefined), {}, [PATHS.tailscaleBrewCli]);
     expect(await check('tool.tailscale', brew)).toEqual({ ok: true, detail: '1.104.7 (Homebrew CLI)' });
+  });
+
+  test('Tailscale app over SSH: the app binary fails (real VM output), the bundle version is read instead', async () => {
+    const plist = `${PATHS.defaults} read ${PATHS.tailscaleApp}/Contents/Info CFBundleShortVersionString`;
+    const sys = answering({ [`${PATHS.tailscaleCli} version`]: 'tailscale-version.vm-done' }, [PATHS.tailscaleApp]);
+    const withPlist = new RecordingSystem((c, a) => (`${c} ${a.join(' ')}` === plist ? { code: 0, stdout: '1.92.3\n', stderr: '' } : undefined), {}, [PATHS.tailscaleApp]);
+    expect(await check('tool.tailscale', withPlist)).toEqual({ ok: true, detail: '1.92.3' });
+    expect(await check('tool.tailscale', sys)).toEqual({ ok: true, detail: 'installed' });
+    expect(isReadOnlyCommand(PATHS.defaults, plist.split(' ').slice(1), HOME)).toBe(true);
   });
 });
 

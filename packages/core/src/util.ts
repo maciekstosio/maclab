@@ -100,7 +100,8 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
     case PATHS.defaults:
       return (
         a === '-currentHost read com.apple.screensaver idleTime' ||
-        a === 'read /Library/Preferences/com.apple.loginwindow autoLoginUser'
+        a === 'read /Library/Preferences/com.apple.loginwindow autoLoginUser' ||
+        a === 'read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString'
       );
     case PATHS.fdesetup:
       return a === 'status';

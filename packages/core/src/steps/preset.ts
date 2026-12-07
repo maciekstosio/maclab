@@ -43,6 +43,8 @@ export const presetSteps: StepDef[] = [
     commands: () => [`${PATHS.pmset} -a autorestart 1`],
     async check(ctx) {
       const r = await probe(ctx, PATHS.pmset, ['-g']);
+      // Macs without the setting (VMs, some laptops) don't list it at all: nothing to do.
+      if (r.code === 0 && !/^\s*autorestart\s/m.test(r.stdout)) return { ok: true, detail: 'Not available on this Mac' };
       const ok = /^\s*autorestart\s+1\b/m.test(r.stdout);
       return { ok, detail: ok ? 'Restarts after power failure' : 'Stays off after power failure' };
     },

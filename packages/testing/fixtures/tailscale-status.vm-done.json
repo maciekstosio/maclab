@@ -1,0 +1,8 @@
+{
+  "cmd": "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json",
+  "code": 128,
+  "stdout": "",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

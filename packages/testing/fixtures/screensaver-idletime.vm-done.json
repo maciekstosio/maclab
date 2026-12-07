@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults -currentHost read com.apple.screensaver idleTime",
+  "code": 0,
+  "stdout": "0",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

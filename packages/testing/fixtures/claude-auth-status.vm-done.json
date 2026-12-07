@@ -1,0 +1,8 @@
+{
+  "cmd": "/Users/admin/.local/bin/claude auth status",
+  "code": 1,
+  "stdout": "{\n  \"loggedIn\": false,\n  \"authMethod\": \"none\",\n  \"apiProvider\": \"firstParty\",\n  \"analyticsDisabled\": false,\n  \"projectsDirectory\": \"/Users/admin/.claude/projects\",\n  \"configDirectory\": \"/Users/admin/.claude\",\n  \"loginExpiresAt\": null,\n  \"consoleProfileSignInOffered\": true\n}",
+  "stderr": "",
+  "source": "real",
+  "macos": "26.6.2"
+}

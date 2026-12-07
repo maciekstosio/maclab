@@ -1,0 +1,8 @@
+{
+  "cmd": "/Users/admin/.local/bin/claude auth status",
+  "code": 127,
+  "stdout": "",
+  "stderr": "ENOENT: no such file or directory, posix_spawn '/Users/admin/.local/bin/claude'",
+  "source": "real",
+  "macos": "26.6.2"
+}
