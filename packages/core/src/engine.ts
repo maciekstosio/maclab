@@ -312,7 +312,7 @@ export class Engine {
     if (prev?.kind === 'running' || prev?.kind === 'queued') return r.ok;
     // Keep a failure visible until the check actually passes.
     if (!r.ok && prev?.kind === 'failed') return false;
-    this.set(step.id, r.ok ? { kind: 'done', detail: r.detail } : { kind: 'missing', detail: r.detail });
+    this.set(step.id, r.ok ? { kind: 'done', detail: r.detail, ...(r.unavailable ? { unavailable: true } : {}) } : { kind: 'missing', detail: r.detail });
     return r.ok;
   }
 
@@ -526,6 +526,7 @@ export class Engine {
       screen: s.screen,
       title: s.title,
       why: s.why,
+      goal: typeof s.goal === 'function' ? s.goal(this.choices) : (s.goal ?? null),
       mode: s.mode,
       admin: !!s.admin || !!s.password,
       status: this.status.get(s.id) ?? { kind: 'unknown' },

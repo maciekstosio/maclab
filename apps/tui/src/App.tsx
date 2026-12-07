@@ -41,11 +41,11 @@ function bar(f: number, width = 20): string {
 function StatusIcon({ s, spin }: { s: StepStatus; spin: string }) {
   switch (s.kind) {
     case 'done':
-      return <Text color="green">✔</Text>;
+      return s.unavailable ? <Text dimColor>–</Text> : <Text color="green">✔</Text>;
     case 'failed':
       return <Text color="red">✘</Text>;
     case 'missing':
-      return <Text color="yellow">○</Text>;
+      return <Text>○</Text>;
     case 'queued':
       return <Text dimColor>·</Text>;
     case 'running':
@@ -54,6 +54,21 @@ function StatusIcon({ s, spin }: { s: StepStatus; spin: string }) {
     default:
       return <Text dimColor>?</Text>;
   }
+}
+
+/** "now: System sleep is on → Never sleeps", or the result once done. */
+function StepState({ s }: { s: StepView }) {
+  const st = s.status;
+  if (st.kind === 'done' && st.unavailable) return <Text dimColor>not available on this Mac</Text>;
+  if (st.kind === 'done') return <Text dimColor>{st.detail}</Text>;
+  if (st.kind === 'failed') return <Text color="red">{st.reason}</Text>;
+  if (st.kind !== 'missing') return <Text>{statusText(st)}</Text>;
+  return (
+    <Text>
+      {st.detail && <Text dimColor>now: {st.detail} → </Text>}
+      {s.goal ?? 'to do'}
+    </Text>
+  );
 }
 
 function statusText(s: StepStatus): string {
@@ -237,10 +252,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
               <Text color={i === sel ? 'cyan' : undefined}>{i === sel ? '❯ ' : '  '}</Text>
               <StatusIcon s={s.status} spin={spin} />
               <Text dimColor={s.status.kind === 'done'}> {s.title.padEnd(28)}</Text>
-              <Text color={s.status.kind === 'failed' ? 'red' : undefined} dimColor={s.status.kind === 'done'}>
-                {statusText(s.status)}
-              </Text>
-              {s.mode === 'guided' && <Text dimColor> (you)</Text>}
+              <StepState s={s} />
+              {s.mode === 'guided' && s.status.kind !== 'done' && <Text color="yellow"> (your turn)</Text>}
             </Box>
           ))}
         </Box>

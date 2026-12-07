@@ -23,6 +23,7 @@ export const presetSteps: StepDef[] = [
     id: 'preset.sleep',
     screen: 'preset',
     title: 'Never sleep',
+    goal: 'Never sleeps',
     why: 'A sleeping Mac drops off the network and stops running agents. The display may still turn off.',
     mode: 'auto',
     admin: true,
@@ -37,6 +38,7 @@ export const presetSteps: StepDef[] = [
     id: 'preset.autorestart',
     screen: 'preset',
     title: 'Start after power failure',
+    goal: 'Turns itself on when power comes back',
     why: 'When power comes back, the Mac turns itself on instead of waiting for someone to press the button.',
     mode: 'auto',
     admin: true,
@@ -44,7 +46,7 @@ export const presetSteps: StepDef[] = [
     async check(ctx) {
       const r = await probe(ctx, PATHS.pmset, ['-g']);
       // Macs without the setting (VMs, some laptops) don't list it at all: nothing to do.
-      if (r.code === 0 && !/^\s*autorestart\s/m.test(r.stdout)) return { ok: true, detail: 'Not available on this Mac' };
+      if (r.code === 0 && !/^\s*autorestart\s/m.test(r.stdout)) return { ok: true, unavailable: true, detail: 'Not available on this Mac' };
       const ok = /^\s*autorestart\s+1\b/m.test(r.stdout);
       return { ok, detail: ok ? 'Restarts after power failure' : 'Stays off after power failure' };
     },
@@ -53,6 +55,7 @@ export const presetSteps: StepDef[] = [
     id: 'preset.firewall',
     screen: 'preset',
     title: 'Firewall',
+    goal: (c) => (isSecure(c) ? 'Firewall and stealth mode on' : 'Firewall on'),
     why: 'Blocks unexpected incoming connections. Tailscale, SSH and Screen Sharing keep working. The Secure preset also turns on stealth mode (no reply to pings).',
     mode: 'auto',
     admin: true,
@@ -74,6 +77,7 @@ export const presetSteps: StepDef[] = [
     id: 'preset.screensaver',
     screen: 'preset',
     title: 'No screensaver',
+    goal: 'Screensaver off',
     why: 'A screensaver over Screen Sharing is just in the way; the display can still sleep.',
     mode: 'auto',
     commands: () => [`${PATHS.defaults} -currentHost write com.apple.screensaver idleTime -int 0`],
@@ -91,6 +95,7 @@ export const presetSteps: StepDef[] = [
     id: 'preset.filevault',
     screen: 'preset',
     title: 'FileVault',
+    goal: (c) => (isSecure(c) ? 'FileVault on' : 'FileVault off, so the Mac can log in by itself'),
     why: 'Disk encryption. With it on, the Mac cannot log in by itself after a restart: it waits at the unlock screen.',
     mode: 'guided',
     commands: () => [`${PATHS.fdesetup} status`],
@@ -116,6 +121,7 @@ export const presetSteps: StepDef[] = [
     id: 'preset.autologin',
     screen: 'preset',
     title: 'Automatic login',
+    goal: 'Logs in automatically after a restart',
     why: 'Logs your account in at boot so the GUI session (Xcode, Simulator, your runner) is always there.',
     mode: 'guided',
     appliesTo: (c) => !isSecure(c),
