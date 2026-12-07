@@ -38,6 +38,26 @@ describe('essentials', () => {
     expect(latestCltLabel(list('Safari27.2TahoeAuto-27.2'))).toBeNull();
   });
 
+  test('Command Line Tools: softwareupdate --list hangs (real VM: killed after the timeout) → restart the service, retry', async () => {
+    const list = fixture('softwareupdate-list.vm-clt');
+    let lists = 0;
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.softwareupdate && args[0] === '--list') return ++lists === 1 ? { code: 128, stdout: '', stderr: '' } : { code: 0, stdout: list.stdout, stderr: '' };
+      return ok;
+    });
+    const log = await apply('tool.clt', sys);
+    expect(lists).toBe(2);
+    const admin = sys.calls.filter((c) => c.startsWith('(admin)'));
+    expect(admin[0]).toContain(`${PATHS.launchctl} kickstart -k system/com.apple.softwareupdated`);
+    expect(admin[1]).toContain("--install 'Command Line Tools for Xcode 26.6-26.6'");
+    expect(log.join('\n')).toContain("Apple's update service didn't answer");
+  });
+
+  test('Command Line Tools: still no answer after the restart → clear error', async () => {
+    const sys = new RecordingSystem((cmd) => (cmd === PATHS.softwareupdate ? { code: 128, stdout: '', stderr: '' } : ok));
+    await expect(apply('tool.clt', sys)).rejects.toThrow("Apple's update service didn't answer for 9 minutes");
+  });
+
   test('Command Line Tools: real "No new software" output gives a clear error', async () => {
     const list = fixture('softwareupdate-list');
     const sys = new RecordingSystem((cmd) => (cmd === PATHS.softwareupdate ? { code: 0, stdout: list.stdout, stderr: list.stderr } : ok));
@@ -107,6 +127,24 @@ describe('runner', () => {
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
     expect(sys.calls).toContain(`${PATHS.launchctl} bootstrap gui/501 /Users/admin/Library/LaunchAgents/dev.maclab.runner.plist`);
   });
+
+  test('open at login over SSH before the first desktop login: plist written, no error (real VM output)', async () => {
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.id) return { code: 0, stdout: '502\n', stderr: '' };
+      if (cmd === PATHS.launchctl && args[0] === 'bootstrap') return { code: 125, stdout: '', stderr: 'Bootstrap failed: 125: Domain does not support specified action\n' };
+      return ok;
+    });
+    const log = await apply('runner.login', sys, { preset: 'gui-host', runner: 'orca', agent: null });
+    expect(sys.files.get('/Users/admin/Library/LaunchAgents/dev.maclab.runner.plist')).toContain('RunAtLoad');
+    expect(log).toContain('No desktop session yet: the runner starts at the next login.');
+  });
+
+  test('open at login: other launchctl errors still fail', async () => {
+    const sys = new RecordingSystem((cmd, args) =>
+      cmd === PATHS.launchctl && args[0] === 'bootstrap' ? { code: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error\n' } : ok,
+    );
+    await expect(apply('runner.login', sys, { preset: 'gui-host', runner: 'orca', agent: null })).rejects.toThrow('Input/output error');
+  });
 });
 
 describe('preset admin batch', () => {
@@ -174,10 +212,14 @@ describe('agent account', () => {
 
   test('through the engine (real mode): both prompts, one admin script, then the check passes', async () => {
     let created = false;
-    const sys = new RecordingSystem((cmd) => {
+    const sys = new RecordingSystem((cmd, args) => {
       if (cmd === PATHS.id) return { code: 0, stdout: 'staff everyone admin\n', stderr: '' };
       if (cmd === PATHS.dscl) return created ? { code: 0, stdout: 'UniqueID: 502\n', stderr: '' } : noAgent(cmd);
-      if (cmd === PATHS.dseditgroup) return { code: 67, stdout: 'no agent is NOT a member of admin\n', stderr: '' };
+      // Not an admin; SSH / Screen Sharing limited to admins until the script adds the agent.
+      if (cmd === PATHS.dseditgroup)
+        return created && args.at(-1) !== 'admin'
+          ? { code: 0, stdout: `yes agent is a member of ${args.at(-1)}\n`, stderr: '' }
+          : { code: 67, stdout: `no agent is NOT a member of ${args.at(-1)}\n`, stderr: '' };
       return undefined;
     });
     const execAsAdmin = sys.execAsAdmin.bind(sys);
@@ -196,7 +238,13 @@ describe('agent account', () => {
     await engine.dispatch({ type: 'chooseAgent', agent: 'create' });
     await engine.dispatch({ type: 'applyAll' });
     expect(kinds).toEqual(['new-password', 'password']);
-    expect(engine.view().steps.find((s) => s.id === 'account.agent')!.status).toMatchObject({ kind: 'done', detail: '"agent" is a standard account' });
+    expect(engine.view().steps.find((s) => s.id === 'account.agent')!.status).toMatchObject({
+      kind: 'done',
+      detail: '"agent" is a standard account with SSH and Screen Sharing',
+    });
+    const script = sys.calls.find((c) => c.startsWith('(admin)'))!;
+    expect(script).toContain(`${PATHS.dseditgroup} -o edit -a agent -t user com.apple.access_ssh`);
+    expect(script).toContain(`${PATHS.dseditgroup} -o edit -a agent -t user com.apple.access_screensharing`);
     expect(sys.calls.join('\n')).not.toContain(NEW);
     engine.stop();
   });

@@ -1,5 +1,5 @@
 import type { Role, RunnerId, StepContext, StepDef, System } from '../types';
-import { PATHS, claudePath, firstLine, must, parseLatestMacYml, probe } from '../util';
+import { PATHS, claudePath, firstLine, must, parseLatestMacYml, probe, run } from '../util';
 
 export interface RunnerRecipe {
   id: RunnerId;
@@ -135,7 +135,15 @@ export const runnerSteps: StepDef[] = [
       const uid = (await probe(ctx, PATHS.id, ['-u'])).stdout.trim();
       // Already loaded is fine; the plist is used at next login either way.
       await ctx.sys.exec(PATHS.launchctl, ['bootout', `gui/${uid}/${LAUNCH_AGENT_LABEL}`]);
-      await must(ctx, PATHS.launchctl, ['bootstrap', `gui/${uid}`, path]);
+      const b = await run(ctx, PATHS.launchctl, ['bootstrap', `gui/${uid}`, path]);
+      if (b.code === 0) return;
+      // No desktop session for this user yet (e.g. set up over SSH before their first login):
+      // launchd has no gui/<uid> domain. The plist is in place and starts the runner at login.
+      if (/Domain does not support|Could not find domain|\b125\b|\b113\b/i.test(`${b.stderr}${b.stdout}`)) {
+        ctx.log('No desktop session yet: the runner starts at the next login.');
+        return;
+      }
+      throw new Error(firstLine(b.stderr) || firstLine(b.stdout) || 'launchctl bootstrap failed');
     },
   },
 ];

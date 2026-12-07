@@ -55,6 +55,8 @@ const COMMANDS: Record<string, [string, string[]]> = {
   'id-Gn': [PATHS.id, ['-Gn']],
   'dscl-agent': [PATHS.dscl, ['.', '-read', `/Users/${AGENT_ACCOUNT}`, 'UniqueID']],
   'dseditgroup-agent-admin': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'admin']],
+  'dseditgroup-agent-access_ssh': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'com.apple.access_ssh']],
+  'dseditgroup-agent-access_screensharing': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'com.apple.access_screensharing']],
   // Read-only, but slow and asks Apple's servers: lists available updates.
   'softwareupdate-list': [PATHS.softwareupdate, ['--list']],
 };

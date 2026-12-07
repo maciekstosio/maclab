@@ -64,7 +64,25 @@ export const essentialSteps: StepDef[] = [
       const flag = '/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress';
       ctx.progress('downloading');
       await must(ctx, '/usr/bin/touch', [flag]);
-      const list = await must(ctx, PATHS.softwareupdate, ['--list'], 5 * 60_000);
+      // Right after a restart (e.g. a fresh Mac) Apple's update service is busy with its own scan
+      // and `--list` just hangs. Give it a few minutes, then restart the service once and retry.
+      let list = await run(ctx, PATHS.softwareupdate, ['--list'], 3 * 60_000);
+      if (list.code !== 0) {
+        ctx.log("Apple's update service didn't answer (it's often busy right after a restart): restarting it and trying again.");
+        await ctx.sys.execAsAdmin(`${PATHS.launchctl} kickstart -k system/com.apple.softwareupdated`, {
+          reason: "restart Apple's update service",
+          onLine: (l) => ctx.log(l),
+          timeoutMs: 60_000,
+        });
+        await ctx.sys.sleep(5000);
+        list = await run(ctx, PATHS.softwareupdate, ['--list'], 6 * 60_000);
+      }
+      if (list.code !== 0)
+        throw new Error(
+          list.code === 128
+            ? "Apple's update service didn't answer for 9 minutes. Try again in a few minutes."
+            : firstLine(list.stderr) || `softwareupdate --list exited ${list.code}`,
+        );
       const label = latestCltLabel(list.stdout);
       if (!label) throw new Error('softwareupdate did not offer Command Line Tools');
       ctx.progress('installing');

@@ -147,6 +147,10 @@ describe('roles and the agent account', () => {
   const ID = `${PATHS.id} -Gn`;
   const DSCL = `${PATHS.dscl} . -read /Users/agent UniqueID`;
   const MEMBER = `${PATHS.dseditgroup} -o checkmember -m agent admin`;
+  const SSH = `${PATHS.dseditgroup} -o checkmember -m agent com.apple.access_ssh`;
+  const SCREEN = `${PATHS.dseditgroup} -o checkmember -m agent com.apple.access_screensharing`;
+  // No access groups (everyone allowed): "Group not found."
+  const open = { [SSH]: 'dseditgroup-agent-access.nogroup', [SCREEN]: 'dseditgroup-agent-access.nogroup' };
   const create: Choices = { preset: 'gui-host', runner: null, agent: 'create' };
 
   test('role from id -Gn: admin group or not; unknown counts as admin', async () => {
@@ -161,15 +165,23 @@ describe('roles and the agent account', () => {
       ok: false,
       detail: 'No "agent" account yet',
     });
-    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin' }), create)).toEqual({
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin', ...open }), create)).toEqual({
       ok: true,
-      detail: '"agent" is a standard account',
+      detail: '"agent" is a standard account with SSH and Screen Sharing',
     });
+    // Real VM: Remote Login limited to admins until maclab adds the agent.
+    const restricted = { [SSH]: 'dseditgroup-agent-access_ssh.vm-restricted', [SCREEN]: 'dseditgroup-agent-access_screensharing' };
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin', ...restricted }), create)).toEqual({
+      ok: false,
+      detail: `"agent" can't use Remote Login (SSH) yet`,
+    });
+    const granted = { [SSH]: 'dseditgroup-agent-access_ssh.vm-granted', [SCREEN]: 'dseditgroup-agent-access_screensharing' };
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin', ...granted }), create)).toMatchObject({ ok: true });
     expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin.yes' }), create)).toEqual({
       ok: false,
       detail: '"agent" exists but is an administrator',
     });
-    for (const c of [DSCL, MEMBER]) {
+    for (const c of [DSCL, MEMBER, SSH, SCREEN]) {
       const [cmd, ...args] = c.split(' ');
       expect(isReadOnlyCommand(cmd!, args, HOME)).toBe(true);
     }

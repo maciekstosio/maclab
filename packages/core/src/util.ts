@@ -134,7 +134,11 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
     case PATHS.dscl:
       return a === `. -read /Users/${AGENT_ACCOUNT} UniqueID`;
     case PATHS.dseditgroup:
-      return a === `-o checkmember -m ${AGENT_ACCOUNT} admin`;
+      return (
+        a === `-o checkmember -m ${AGENT_ACCOUNT} admin` ||
+        a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_ssh` ||
+        a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_screensharing`
+      );
     case '/usr/bin/open':
       return args.length === 2 && args[0] === '-a' && /^[\w .-]+$/.test(args[1]!);
     default:

@@ -13,12 +13,35 @@ export async function detectRole(sys: System): Promise<Role> {
   }
 }
 
-/** Does the agent account exist, and is it (wrongly) an admin? */
-export async function agentAccount(ctx: StepContext): Promise<{ exists: boolean; admin: boolean }> {
+/**
+ * Remote Login and Screen Sharing can be limited to some users ("Allow access for:
+ * Administrators" — the default on some Macs and VM images): then these groups exist
+ * and only list admins. The agent must be in them to log in over SSH / Screen Sharing.
+ */
+export const ACCESS_GROUPS = [
+  { group: 'com.apple.access_ssh', name: 'Remote Login (SSH)' },
+  { group: 'com.apple.access_screensharing', name: 'Screen Sharing' },
+] as const;
+
+/** Does the agent account exist, is it (wrongly) an admin, and which remote access does it lack? */
+export async function agentAccount(ctx: StepContext): Promise<{ exists: boolean; admin: boolean; noAccess: string[] }> {
   const r = await probe(ctx, PATHS.dscl, ['.', '-read', `/Users/${AGENT_ACCOUNT}`, 'UniqueID']);
-  if (r.code !== 0 || !/^UniqueID:\s*\d+/m.test(r.stdout)) return { exists: false, admin: false };
+  if (r.code !== 0 || !/^UniqueID:\s*\d+/m.test(r.stdout)) return { exists: false, admin: false, noAccess: [] };
   const g = await probe(ctx, PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'admin']);
-  return { exists: true, admin: /^yes\b/.test(g.stdout.trim()) };
+  const noAccess: string[] = [];
+  for (const a of ACCESS_GROUPS) {
+    // "yes …" member, "no …" restricted and not a member; anything else: no such group = everyone allowed.
+    const m = await probe(ctx, PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, a.group]);
+    if (/^no\b/.test(m.stdout.trim())) noAccess.push(a.name);
+  }
+  return { exists: true, admin: /^yes\b/.test(g.stdout.trim()), noAccess };
+}
+
+/** Lets the agent use SSH and Screen Sharing where access is limited to some users. */
+export function accessScript(): string {
+  return ACCESS_GROUPS.map(
+    (a) => `if ${PATHS.dscl} . -read /Groups/${a.group} >/dev/null 2>&1; then ${PATHS.dseditgroup} -o edit -a ${AGENT_ACCOUNT} -t user ${a.group}; fi`,
+  ).join('\n');
 }
 
 /**
@@ -32,6 +55,7 @@ export function createAgentScript(adminUser: string): string {
     's="$MACLAB_SECRETS"',
     `${PATHS.sysadminctl} -addUser ${AGENT_ACCOUNT} -fullName Agent -password "$(cat "$s/new-password")" -adminUser ${quote(adminUser)} -adminPassword "$(cat "$s/admin-password")"`,
     'rm -f "$s/new-password" "$s/admin-password"',
+    accessScript(),
   ].join('\n');
 }
 
@@ -49,15 +73,28 @@ export const agentSteps: StepDef[] = [
     appliesTo: (c) => c.agent === 'create',
     commands: (_c, sys) => [
       `sudo ${PATHS.sysadminctl} -addUser ${AGENT_ACCOUNT} -fullName Agent -password <new password> -adminUser ${quote(sys.user)} -adminPassword <your password>`,
+      ...ACCESS_GROUPS.map((a) => `sudo ${PATHS.dseditgroup} -o edit -a ${AGENT_ACCOUNT} -t user ${a.group}   # if ${a.name} is limited to some users`),
     ],
     async check(ctx) {
       const a = await agentAccount(ctx);
       if (!a.exists) return { ok: false, detail: `No "${AGENT_ACCOUNT}" account yet` };
       if (a.admin) return { ok: false, detail: `"${AGENT_ACCOUNT}" exists but is an administrator` };
-      return { ok: true, detail: `"${AGENT_ACCOUNT}" is a standard account` };
+      if (a.noAccess.length) return { ok: false, detail: `"${AGENT_ACCOUNT}" can't use ${a.noAccess.join(' or ')} yet` };
+      return { ok: true, detail: `"${AGENT_ACCOUNT}" is a standard account with SSH and Screen Sharing` };
     },
     async apply(ctx) {
       const a = await agentAccount(ctx);
+      if (a.exists && !a.admin && a.noAccess.length) {
+        // Created earlier (or by hand): only grant remote access.
+        ctx.progress('applying');
+        const r = await ctx.sys.execAsAdmin(accessScript(), {
+          reason: `let "${AGENT_ACCOUNT}" use ${a.noAccess.join(' and ')}`,
+          onLine: (l) => ctx.log(l),
+          timeoutMs: 60_000,
+        });
+        if (r.code !== 0) throw new Error(lastLine(r.stderr) || 'dseditgroup failed');
+        return;
+      }
       if (a.exists)
         throw new Error(
           a.admin
