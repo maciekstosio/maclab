@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/sbin/dseditgroup -o checkmember -m agent admin",
+  "code": 67,
+  "stdout": "no agent is NOT a member of admin\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

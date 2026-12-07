@@ -1,6 +1,6 @@
 // What each install would run, recorded instead of executed.
 import { describe, expect, test } from 'bun:test';
-import { ALL_STEPS, PATHS, latestCltLabel, parseLatestMacYml, type Choices, type StepContext } from '@maclab/core';
+import { ALL_STEPS, Engine, PATHS, latestCltLabel, parseLatestMacYml, type Choices, type StepContext } from '@maclab/core';
 import { fixture } from './fixtures';
 import { RecordingSystem } from './systems';
 
@@ -10,10 +10,10 @@ const PAGES = {
   'pingdotgg/t3code/releases/latest/download/latest-mac.yml': fixture('t3code-latest-mac').stdout,
 };
 
-async function apply(id: string, sys: RecordingSystem, choices: Choices = { preset: 'gui-host', runner: null }) {
+async function apply(id: string, sys: RecordingSystem, choices: Choices = { preset: 'gui-host', runner: null, agent: null }, extra: Partial<StepContext> = {}) {
   const step = ALL_STEPS.find((s) => s.id === id)!;
   const log: string[] = [];
-  const ctx: StepContext = { sys, choices, log: (l) => log.push(l), progress: () => {} };
+  const ctx: StepContext = { sys, choices, role: 'admin', log: (l) => log.push(l), progress: () => {}, ...extra };
   await step.apply!(ctx);
   return log;
 }
@@ -36,6 +36,26 @@ describe('essentials', () => {
     expect(latestCltLabel(list('Command Line Tools for Xcode 26.10-26.10', 'Command Line Tools for Xcode 26.9-26.9'))).toBe('Command Line Tools for Xcode 26.10-26.10');
     expect(latestCltLabel(list('Command Line Tools for Xcode-16.4', 'Command Line Tools for Xcode 26.6-26.6', 'macOS 27.2.1-26B131'))).toBe('Command Line Tools for Xcode 26.6-26.6');
     expect(latestCltLabel(list('Safari27.2TahoeAuto-27.2'))).toBeNull();
+  });
+
+  test('Command Line Tools: softwareupdate --list hangs (real VM: killed after the timeout) → restart the service, retry', async () => {
+    const list = fixture('softwareupdate-list.vm-clt');
+    let lists = 0;
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.softwareupdate && args[0] === '--list') return ++lists === 1 ? { code: 128, stdout: '', stderr: '' } : { code: 0, stdout: list.stdout, stderr: '' };
+      return ok;
+    });
+    const log = await apply('tool.clt', sys);
+    expect(lists).toBe(2);
+    const admin = sys.calls.filter((c) => c.startsWith('(admin)'));
+    expect(admin[0]).toContain(`${PATHS.launchctl} kickstart -k system/com.apple.softwareupdated`);
+    expect(admin[1]).toContain("--install 'Command Line Tools for Xcode 26.6-26.6'");
+    expect(log.join('\n')).toContain("Apple's update service didn't answer");
+  });
+
+  test('Command Line Tools: still no answer after the restart → clear error', async () => {
+    const sys = new RecordingSystem((cmd) => (cmd === PATHS.softwareupdate ? { code: 128, stdout: '', stderr: '' } : ok));
+    await expect(apply('tool.clt', sys)).rejects.toThrow("Apple's update service didn't answer for 9 minutes");
   });
 
   test('Command Line Tools: real "No new software" output gives a clear error', async () => {
@@ -85,7 +105,7 @@ describe('runner', () => {
     const file = meta.files.find((f) => asset.test(f.url))!;
     const sys = new RecordingSystem(() => ok, PAGES);
     sys.sha = file.sha512;
-    await apply('runner.app', sys, { preset: 'gui-host', runner });
+    await apply('runner.app', sys, { preset: 'gui-host', runner, agent: null });
     const dl = sys.calls.find((c) => c.startsWith('download'))!;
     expect(dl).toContain(`/releases/latest/download/${file.url}`);
     expect(sys.calls.some((c) => c.startsWith('sha512'))).toBe(true);
@@ -95,17 +115,35 @@ describe('runner', () => {
   test('checksum mismatch stops before installing', async () => {
     const sys = new RecordingSystem(() => ok, PAGES);
     sys.sha = 'not-the-right-hash';
-    await expect(apply('runner.app', sys, { preset: 'gui-host', runner: 'orca' })).rejects.toThrow('Checksum mismatch');
+    await expect(apply('runner.app', sys, { preset: 'gui-host', runner: 'orca', agent: null })).rejects.toThrow('Checksum mismatch');
     expect(sys.calls.some((c) => c.startsWith(PATHS.ditto))).toBe(false);
   });
 
   test('open at login: writes a LaunchAgent that opens the app, and loads it', async () => {
     const sys = new RecordingSystem((cmd) => (cmd === PATHS.id ? { code: 0, stdout: '501\n', stderr: '' } : ok));
-    await apply('runner.login', sys, { preset: 'gui-host', runner: 't3code' });
+    await apply('runner.login', sys, { preset: 'gui-host', runner: 't3code', agent: null });
     const plist = sys.files.get('/Users/admin/Library/LaunchAgents/dev.maclab.runner.plist')!;
     expect(plist).toContain('<string>/Applications/T3 Code.app</string>');
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
     expect(sys.calls).toContain(`${PATHS.launchctl} bootstrap gui/501 /Users/admin/Library/LaunchAgents/dev.maclab.runner.plist`);
+  });
+
+  test('open at login over SSH before the first desktop login: plist written, no error (real VM output)', async () => {
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.id) return { code: 0, stdout: '502\n', stderr: '' };
+      if (cmd === PATHS.launchctl && args[0] === 'bootstrap') return { code: 125, stdout: '', stderr: 'Bootstrap failed: 125: Domain does not support specified action\n' };
+      return ok;
+    });
+    const log = await apply('runner.login', sys, { preset: 'gui-host', runner: 'orca', agent: null });
+    expect(sys.files.get('/Users/admin/Library/LaunchAgents/dev.maclab.runner.plist')).toContain('RunAtLoad');
+    expect(log).toContain('No desktop session yet: the runner starts at the next login.');
+  });
+
+  test('open at login: other launchctl errors still fail', async () => {
+    const sys = new RecordingSystem((cmd, args) =>
+      cmd === PATHS.launchctl && args[0] === 'bootstrap' ? { code: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error\n' } : ok,
+    );
+    await expect(apply('runner.login', sys, { preset: 'gui-host', runner: 'orca', agent: null })).rejects.toThrow('Input/output error');
   });
 });
 
@@ -130,5 +168,147 @@ describe('preset admin batch', () => {
       expect(admin[0]!.startsWith('(admin) set -e')).toBe(true);
       engine.stop();
     }
+  });
+});
+
+describe('agent account', () => {
+  const NEW = 'agent-pass-123';
+  const ADMIN = 'admin-pass-456';
+  const noAgent = (cmd: string) =>
+    cmd === PATHS.dscl ? { code: 56, stdout: '', stderr: '<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)\n' } : undefined;
+
+  test('creates a standard user with sysadminctl as admin; passwords only in secret files, never on a command line', async () => {
+    const sys = new RecordingSystem(noAgent);
+    const asked: string[] = [];
+    await apply('account.agent', sys, { preset: 'gui-host', runner: null, agent: 'create' }, {
+      askNewPassword: async (a) => (asked.push(`new ${a}`), NEW),
+      askPassword: async (r) => (asked.push(`admin ${r}`), ADMIN),
+    });
+    expect(asked).toEqual(['new agent', 'admin create the "agent" account']);
+    const admin = sys.calls.filter((c) => c.startsWith('(admin)'));
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain(
+      `${PATHS.sysadminctl} -addUser agent -fullName Agent -password "$(cat "$s/new-password")" -adminUser admin -adminPassword "$(cat "$s/admin-password")"`,
+    );
+    expect(admin[0]).toContain('s="$MACLAB_SECRETS"');
+    expect(admin[0]).toContain('rm -f "$s/new-password" "$s/admin-password"');
+    expect(admin[0]).not.toContain(' -admin ');
+    expect(sys.secrets).toEqual([{ 'new-password': NEW, 'admin-password': ADMIN }]);
+    for (const c of sys.calls) {
+      expect(c).not.toContain(NEW);
+      expect(c).not.toContain(ADMIN);
+    }
+  });
+
+  test('an existing admin "agent" is reported, not recreated', async () => {
+    const sys = new RecordingSystem((cmd) =>
+      cmd === PATHS.dscl ? { code: 0, stdout: 'UniqueID: 502\n', stderr: '' } : cmd === PATHS.dseditgroup ? { code: 0, stdout: 'yes agent is a member of admin\n', stderr: '' } : undefined,
+    );
+    await expect(apply('account.agent', sys, { preset: 'gui-host', runner: null, agent: 'create' }, { askNewPassword: async () => NEW, askPassword: async () => ADMIN })).rejects.toThrow(
+      'is an administrator',
+    );
+    expect(sys.calls.some((c) => c.startsWith('(admin)'))).toBe(false);
+  });
+
+  test('through the engine (real mode): both prompts, one admin script, then the check passes', async () => {
+    let created = false;
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.id) return { code: 0, stdout: 'staff everyone admin\n', stderr: '' };
+      if (cmd === PATHS.dscl) return created ? { code: 0, stdout: 'UniqueID: 502\n', stderr: '' } : noAgent(cmd);
+      // Not an admin; SSH / Screen Sharing limited to admins until the script adds the agent.
+      if (cmd === PATHS.dseditgroup)
+        return created && args.at(-1) !== 'admin'
+          ? { code: 0, stdout: `yes agent is a member of ${args.at(-1)}\n`, stderr: '' }
+          : { code: 67, stdout: `no agent is NOT a member of ${args.at(-1)}\n`, stderr: '' };
+      return undefined;
+    });
+    const execAsAdmin = sys.execAsAdmin.bind(sys);
+    sys.execAsAdmin = async (script, opts) => ((created = true), execAsAdmin(script, opts));
+    const engine = new Engine(sys, { pollMs: 0 });
+    const kinds: string[] = [];
+    engine.subscribe((v) => {
+      const p = v.prompt;
+      if (!p || kinds.length > 5) return;
+      kinds.push(p.kind);
+      queueMicrotask(() => void engine.dispatch(p.kind === 'new-password' ? { type: 'submitPassword', password: NEW, confirm: NEW } : { type: 'submitPassword', password: ADMIN }));
+    });
+    await engine.start();
+    expect(engine.view().role).toBe('admin');
+    await engine.dispatch({ type: 'goto', screen: 'agent' });
+    await engine.dispatch({ type: 'chooseAgent', agent: 'create' });
+    await engine.dispatch({ type: 'applyAll' });
+    expect(kinds).toEqual(['new-password', 'password']);
+    expect(engine.view().steps.find((s) => s.id === 'account.agent')!.status).toMatchObject({
+      kind: 'done',
+      detail: '"agent" is a standard account with SSH and Screen Sharing',
+    });
+    const script = sys.calls.find((c) => c.startsWith('(admin)'))!;
+    expect(script).toContain(`${PATHS.dseditgroup} -o edit -a agent -t user com.apple.access_ssh`);
+    expect(script).toContain(`${PATHS.dseditgroup} -o edit -a agent -t user com.apple.access_screensharing`);
+    expect(sys.calls.join('\n')).not.toContain(NEW);
+    engine.stop();
+  });
+});
+
+describe('standard user', () => {
+  test('runner installs into ~/Applications; the LaunchAgent opens it from there', async () => {
+    const meta = parseLatestMacYml(fixture('orca-latest-mac').stdout);
+    const file = meta.files.find((f) => /arm64-mac\.zip$/.test(f.url))!;
+    const sys = new RecordingSystem(() => ok, PAGES);
+    sys.sha = file.sha512;
+    const choices: Choices = { preset: null, runner: 'orca', agent: null };
+    await apply('runner.app', sys, choices, { role: 'standard' });
+    expect(sys.calls.at(-1)).toMatch(new RegExp(`^${PATHS.ditto} -x -k .*\\.zip /Users/admin/Applications$`));
+
+    const login = new RecordingSystem((cmd) => (cmd === PATHS.id ? { code: 0, stdout: '502\n', stderr: '' } : ok), {}, ['/Users/admin/Applications/Orca.app']);
+    await apply('runner.login', login, choices, { role: 'standard' });
+    expect(login.files.get('/Users/admin/Library/LaunchAgents/dev.maclab.runner.plist')).toContain('<string>/Users/admin/Applications/Orca.app</string>');
+  });
+
+  test('Homebrew after Unlock runs as its owner through one admin script, never brew as root', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('tool.gh', sys, undefined, { role: 'standard' });
+    expect(sys.calls).toHaveLength(1);
+    const script = sys.calls[0]!;
+    expect(script.startsWith('(admin) set -e')).toBe(true);
+    expect(script).toContain(`owner=$(${PATHS.stat} -f %Su /opt/homebrew)`);
+    expect(script).toContain('[ "$owner" = root ]');
+    expect(script).toContain(`${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${PATHS.brew} install gh`);
+    // Every brew line runs through sudo -u.
+    for (const l of script.split('\n').filter((x) => x.includes(PATHS.brew))) expect(l).toContain('sudo -H -u "$owner"');
+  });
+
+  test('through the engine: managed until Unlock; then the preset batch and brew run with the admin credentials, no prompt', async () => {
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.id && args[0] === '-Gn') return { code: 0, stdout: 'staff everyone localaccounts\n', stderr: '' };
+      if (cmd === PATHS.pmset) return { code: 0, stdout: ' sleep 1\n', stderr: '' };
+      if (cmd === PATHS.brew) return { code: 0, stdout: 'Homebrew 7.0.19\n', stderr: '' };
+      return { code: 1, stdout: '', stderr: '' };
+    });
+    const engine = new Engine(sys, { pollMs: 0 });
+    let prompts = 0;
+    engine.subscribe((v) => {
+      if (!v.prompt) return;
+      prompts++;
+      queueMicrotask(() => void engine.dispatch({ type: 'submitPassword', name: 'boss', password: prompts === 1 ? 'wrong' : 'right' }));
+    });
+    await engine.start();
+    expect(engine.view().role).toBe('standard');
+    await engine.dispatch({ type: 'goto', screen: 'essentials' });
+    await engine.dispatch({ type: 'runStep', id: 'tool.gh' });
+    expect(sys.calls.some((c) => c.startsWith('(admin)'))).toBe(false);
+
+    await engine.dispatch({ type: 'unlock' });
+    expect(sys.calls.filter((c) => c.startsWith('unlock'))).toEqual(['unlock boss', 'unlock boss']);
+    expect(engine.view().unlockedAs).toBe('boss');
+    await engine.dispatch({ type: 'runStep', id: 'tool.gh' });
+    expect(sys.calls.find((c) => c.startsWith('(admin)'))).toContain('sudo -H -u "$owner"');
+
+    await engine.dispatch({ type: 'goto', screen: 'preset' });
+    await engine.dispatch({ type: 'choosePreset', preset: 'gui-host' });
+    await engine.dispatch({ type: 'applyAll' });
+    expect(sys.calls.filter((c) => c.startsWith('(admin)'))[1]).toContain(`${PATHS.pmset} -a sleep 0 disksleep 0`);
+    expect(prompts).toBe(2); // just the two Unlock attempts
+    engine.stop();
   });
 });

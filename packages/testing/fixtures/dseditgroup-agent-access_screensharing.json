@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/sbin/dseditgroup -o checkmember -m agent com.apple.access_screensharing",
+  "code": 0,
+  "stdout": "yes agent is a member of com.apple.access_screensharing\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

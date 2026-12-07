@@ -1,5 +1,5 @@
-import type { RunnerId, StepContext, StepDef } from '../types';
-import { PATHS, claudePath, firstLine, must, parseLatestMacYml, probe } from '../util';
+import type { Role, RunnerId, StepContext, StepDef, System } from '../types';
+import { PATHS, claudePath, firstLine, must, parseLatestMacYml, probe, run } from '../util';
 
 export interface RunnerRecipe {
   id: RunnerId;
@@ -39,14 +39,27 @@ function recipe(ctx: StepContext): RunnerRecipe {
   return RUNNERS[id];
 }
 
-export function launchAgentPlist(appName: string): string {
+/** Where this user installs apps: /Applications for admins, ~/Applications (no admin needed) otherwise. */
+export const appsDir = (sys: Pick<System, 'home'>, role: Role) => (role === 'standard' ? `${sys.home}/Applications` : '/Applications');
+
+/** The installed runner: /Applications counts for everyone, then this user's ~/Applications. */
+async function installedApp(ctx: StepContext, r: RunnerRecipe): Promise<string | null> {
+  for (const dir of ['/Applications', `${ctx.sys.home}/Applications`]) {
+    const path = `${dir}/${r.app}`;
+    if (await ctx.sys.exists(path)) return path;
+  }
+  return null;
+}
+
+/** The LaunchAgent that opens the runner at login; appPath is the full path of the .app. */
+export function launchAgentPlist(appPath: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LAUNCH_AGENT_LABEL}</string>
   <key>ProgramArguments</key>
-  <array><string>/usr/bin/open</string><string>-a</string><string>/Applications/${appName}</string></array>
+  <array><string>/usr/bin/open</string><string>-a</string><string>${appPath}</string></array>
   <key>RunAtLoad</key><true/>
 </dict>
 </plist>
@@ -59,22 +72,23 @@ export const runnerSteps: StepDef[] = [
     screen: 'runner',
     title: 'Install runner',
     goal: (c) => `${c.runner ? RUNNERS[c.runner].name : 'The runner'} installed`,
-    why: 'Downloads the latest release from GitHub, verifies its checksum and installs it in Applications. It updates itself afterwards.',
+    why: 'Downloads the latest release from GitHub, verifies its checksum and installs it in Applications (your own ~/Applications in a standard account). It updates itself afterwards.',
     mode: 'auto',
-    commands: (c) => {
+    commands: (c, sys, role) => {
       const r = c.runner ? RUNNERS[c.runner] : null;
       if (!r) return ['# choose a runner'];
       return [
         `# latest-mac.yml from github.com/${r.repo}/releases/latest`,
         '# download the arm64 .zip, verify its sha512',
-        `${PATHS.ditto} -x -k <zip> /Applications`,
+        `${PATHS.ditto} -x -k <zip> ${appsDir(sys, role)}`,
       ];
     },
     async check(ctx) {
       if (!ctx.choices.runner) return { ok: false, detail: 'No runner chosen' };
       const r = recipe(ctx);
-      const ok = await ctx.sys.exists(`/Applications/${r.app}`);
-      return { ok, detail: ok ? `${r.name} is installed` : `${r.name} is not installed` };
+      const path = await installedApp(ctx, r);
+      if (!path) return { ok: false, detail: `${r.name} is not installed` };
+      return { ok: true, detail: path.startsWith('/Applications/') ? `${r.name} is installed` : `${r.name} is installed in ~/Applications` };
     },
     async apply(ctx) {
       const r = recipe(ctx);
@@ -91,7 +105,7 @@ export const runnerSteps: StepDef[] = [
       const sum = await ctx.sys.sha512Base64(zip);
       if (file.sha512 && sum !== file.sha512) throw new Error('Checksum mismatch: the download is corrupt or was tampered with');
       ctx.log('Checksum verified');
-      await must(ctx, PATHS.ditto, ['-x', '-k', zip, '/Applications'], 10 * 60_000);
+      await must(ctx, PATHS.ditto, ['-x', '-k', zip, appsDir(ctx.sys, ctx.role)], 10 * 60_000);
     },
   },
   {
@@ -109,18 +123,27 @@ export const runnerSteps: StepDef[] = [
     async check(ctx) {
       if (!ctx.choices.runner) return { ok: false, detail: 'No runner chosen' };
       const text = await ctx.sys.readFile(agentPath(ctx.sys.home));
-      const ok = !!text && text.includes(`/Applications/${recipe(ctx).app}`);
+      const ok = !!text && text.includes(`/${recipe(ctx).app}</string>`);
       return { ok, detail: ok ? 'Opens at login' : 'Does not open at login' };
     },
     async apply(ctx) {
       const r = recipe(ctx);
+      const app = (await installedApp(ctx, r)) ?? `${appsDir(ctx.sys, ctx.role)}/${r.app}`;
       const path = agentPath(ctx.sys.home);
-      await ctx.sys.writeFile(path, launchAgentPlist(r.app));
+      await ctx.sys.writeFile(path, launchAgentPlist(app));
       ctx.log(`Wrote ${path}`);
       const uid = (await probe(ctx, PATHS.id, ['-u'])).stdout.trim();
       // Already loaded is fine; the plist is used at next login either way.
       await ctx.sys.exec(PATHS.launchctl, ['bootout', `gui/${uid}/${LAUNCH_AGENT_LABEL}`]);
-      await must(ctx, PATHS.launchctl, ['bootstrap', `gui/${uid}`, path]);
+      const b = await run(ctx, PATHS.launchctl, ['bootstrap', `gui/${uid}`, path]);
+      if (b.code === 0) return;
+      // No desktop session for this user yet (e.g. set up over SSH before their first login):
+      // launchd has no gui/<uid> domain. The plist is in place and starts the runner at login.
+      if (/Domain does not support|Could not find domain|\b125\b|\b113\b/i.test(`${b.stderr}${b.stdout}`)) {
+        ctx.log('No desktop session yet: the runner starts at the next login.');
+        return;
+      }
+      throw new Error(firstLine(b.stderr) || firstLine(b.stdout) || 'launchctl bootstrap failed');
     },
   },
 ];

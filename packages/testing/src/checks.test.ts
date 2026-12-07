@@ -1,7 +1,7 @@
 // Every check, run against recorded command output (fixtures/). "real" fixtures
 // came from a real Mac; "synthetic" ones are hand-written until a VM capture replaces them.
 import { describe, expect, test } from 'bun:test';
-import { ALL_STEPS, PATHS, claudePath, isReadOnlyCommand, type Choices, type StepContext } from '@maclab/core';
+import { ALL_STEPS, PATHS, claudePath, detectRole, isReadOnlyCommand, type Choices, type Role, type StepContext } from '@maclab/core';
 import { fixture } from './fixtures';
 import { RecordingSystem } from './systems';
 
@@ -22,9 +22,9 @@ function answering(map: Record<string, string>, existing: string[] = []): Record
   );
 }
 
-async function check(id: string, sys: RecordingSystem, choices: Choices = { preset: 'gui-host', runner: null }) {
+async function check(id: string, sys: RecordingSystem, choices: Choices = { preset: 'gui-host', runner: null, agent: null }, role: Role = 'admin') {
   const step = ALL_STEPS.find((s) => s.id === id)!;
-  const ctx: StepContext = { sys, choices, log: () => {}, progress: () => {} };
+  const ctx: StepContext = { sys, choices, role, log: () => {}, progress: () => {} };
   return step.check(ctx);
 }
 
@@ -49,7 +49,7 @@ describe('preset checks', () => {
   test('firewall: on, off, and stealth for the Secure preset', async () => {
     expect(await check('preset.firewall', answering({ [FW]: 'firewall-global' }))).toEqual({ ok: true, detail: 'Firewall is on' });
     expect(await check('preset.firewall', answering({ [FW]: 'firewall-global.off' }))).toMatchObject({ ok: false });
-    const secure = { preset: 'secure', runner: null } as const;
+    const secure = { preset: 'secure', runner: null, agent: null } as const;
     expect(await check('preset.firewall', answering({ [FW]: 'firewall-global', [STEALTH]: 'firewall-stealth' }), secure)).toMatchObject({ ok: true });
     expect(await check('preset.firewall', answering({ [FW]: 'firewall-global', [STEALTH]: 'firewall-stealth.off' }), secure)).toMatchObject({ ok: false });
   });
@@ -57,7 +57,7 @@ describe('preset checks', () => {
   test('FileVault: GUI host wants it off, Secure wants it on', async () => {
     expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status' }))).toEqual({ ok: false, detail: 'FileVault is on' });
     expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status.off' }))).toEqual({ ok: true, detail: 'FileVault is off' });
-    expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status' }), { preset: 'secure', runner: null })).toMatchObject({ ok: true });
+    expect(await check('preset.filevault', answering({ [FDE]: 'fdesetup-status' }), { preset: 'secure', runner: null, agent: null })).toMatchObject({ ok: true });
   });
 
   test('automatic login: missing key (real) and set to this user', async () => {
@@ -140,5 +140,58 @@ describe('guided and account checks', () => {
     const cmd = `${PATHS.codex} login status`;
     expect(await check('account.codex', answering({ [cmd]: 'codex-login-status' }))).toEqual({ ok: false, detail: 'Not logged in' });
     expect(await check('account.codex', answering({ [cmd]: 'codex-login-status.loggedin' }))).toEqual({ ok: true, detail: 'Logged in using ChatGPT' });
+  });
+});
+
+describe('roles and the agent account', () => {
+  const ID = `${PATHS.id} -Gn`;
+  const DSCL = `${PATHS.dscl} . -read /Users/agent UniqueID`;
+  const MEMBER = `${PATHS.dseditgroup} -o checkmember -m agent admin`;
+  const SSH = `${PATHS.dseditgroup} -o checkmember -m agent com.apple.access_ssh`;
+  const SCREEN = `${PATHS.dseditgroup} -o checkmember -m agent com.apple.access_screensharing`;
+  // No access groups (everyone allowed): "Group not found."
+  const open = { [SSH]: 'dseditgroup-agent-access.nogroup', [SCREEN]: 'dseditgroup-agent-access.nogroup' };
+  const create: Choices = { preset: 'gui-host', runner: null, agent: 'create' };
+
+  test('role from id -Gn: admin group or not; unknown counts as admin', async () => {
+    expect(await detectRole(answering({ [ID]: 'id-Gn.admin' }))).toBe('admin');
+    expect(await detectRole(answering({ [ID]: 'id-Gn.standard' }))).toBe('standard');
+    expect(await detectRole(answering({}))).toBe('admin');
+    expect(isReadOnlyCommand(PATHS.id, ['-Gn'], HOME)).toBe(true);
+  });
+
+  test('account.agent: missing, exists as standard (real), exists as admin', async () => {
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent.missing', [MEMBER]: 'dseditgroup-agent-admin.missing' }), create)).toEqual({
+      ok: false,
+      detail: 'No "agent" account yet',
+    });
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin', ...open }), create)).toEqual({
+      ok: true,
+      detail: '"agent" is a standard account with SSH and Screen Sharing',
+    });
+    // Real VM: Remote Login limited to admins until maclab adds the agent.
+    const restricted = { [SSH]: 'dseditgroup-agent-access_ssh.vm-restricted', [SCREEN]: 'dseditgroup-agent-access_screensharing' };
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin', ...restricted }), create)).toEqual({
+      ok: false,
+      detail: `"agent" can't use Remote Login (SSH) yet`,
+    });
+    const granted = { [SSH]: 'dseditgroup-agent-access_ssh.vm-granted', [SCREEN]: 'dseditgroup-agent-access_screensharing' };
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin', ...granted }), create)).toMatchObject({ ok: true });
+    expect(await check('account.agent', answering({ [DSCL]: 'dscl-agent', [MEMBER]: 'dseditgroup-agent-admin.yes' }), create)).toEqual({
+      ok: false,
+      detail: '"agent" exists but is an administrator',
+    });
+    for (const c of [DSCL, MEMBER, SSH, SCREEN]) {
+      const [cmd, ...args] = c.split(' ');
+      expect(isReadOnlyCommand(cmd!, args, HOME)).toBe(true);
+    }
+  });
+
+  test('runner: an app in /Applications counts for everyone; ~/Applications for this user', async () => {
+    const orca: Choices = { preset: null, runner: 'orca', agent: null };
+    expect(await check('runner.app', answering({}, ['/Applications/Orca.app']), orca, 'standard')).toEqual({ ok: true, detail: 'Orca is installed' });
+    expect(await check('runner.app', answering({}, [`${HOME}/Applications/Orca.app`]), orca, 'standard')).toEqual({ ok: true, detail: 'Orca is installed in ~/Applications' });
+    expect(await check('runner.app', answering({}, [`${HOME}/Applications/Orca.app`]), orca, 'admin')).toMatchObject({ ok: true });
+    expect(await check('runner.app', answering({}), orca, 'standard')).toEqual({ ok: false, detail: 'Orca is not installed' });
   });
 });

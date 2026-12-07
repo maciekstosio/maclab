@@ -1,11 +1,14 @@
 import { Box, Text, useApp, useInput } from 'ink';
 import { useEffect, useState } from 'react';
 import {
+  AGENT_ACCOUNT,
+  AGENT_CHOICES,
   CONNECT_GUIDE,
   PRESETS,
   RUNNERS,
   SCREEN_TITLES,
   SCREEN_WHY,
+  type AgentChoice,
   type Engine,
   type Override,
   type PresetId,
@@ -93,6 +96,7 @@ function statusText(s: StepStatus): string {
 }
 
 function primaryAction(step: StepView): string | null {
+  if (step.managed && step.status.kind !== 'done') return 'unlock';
   if (step.status.kind === 'failed') return 'retry';
   if (step.status.kind === 'done') return step.mode === 'guided' && step.guide ? step.guide.openLabel ?? 'open' : null;
   if (step.mode === 'guided') return step.guide?.openLabel ?? 'open';
@@ -109,11 +113,13 @@ function Choice<T extends string>(props: {
     <Box flexDirection="column" marginY={1}>
       {props.options.map((o, i) => (
         <Box key={o.id}>
-          <Text color={i === props.cursor ? 'cyan' : undefined}>
-            {i === props.cursor ? '❯ ' : '  '}
-            {props.chosen === o.id ? '◉' : '○'} {i + 1}. <Text bold>{o.title}</Text>
+          <Text>
+            <Text color={i === props.cursor ? 'cyan' : undefined}>
+              {i === props.cursor ? '❯ ' : '  '}
+              {props.chosen === o.id ? '◉' : '○'} {i + 1}. <Text bold>{o.title}</Text>
+            </Text>
+            <Text dimColor> — {o.summary}</Text>
           </Text>
-          <Text dimColor> — {o.summary}</Text>
         </Box>
       ))}
     </Box>
@@ -126,7 +132,11 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
   const [sel, setSel] = useState(0);
   const [choice, setChoice] = useState(0);
   const [showCmds, setShowCmds] = useState(false);
+  // Prompt fields: admin-login has name + password, new-password has password + confirm.
   const [pw, setPw] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [name, setName] = useState('');
+  const [field, setField] = useState(0);
   const [panel, setPanel] = useState(initialPanel);
   const [psel, setPsel] = useState(0);
   const anyRunning = v.steps.some((s) => s.status.kind === 'running' || s.status.kind === 'checking');
@@ -138,22 +148,46 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
     setSel(0);
     setShowCmds(false);
   }, [v.screen]);
+  // A new prompt (or the same one refused, with an error): start over on its first field.
+  useEffect(() => {
+    setPw('');
+    setConfirm('');
+    setName(v.prompt?.kind === 'admin-login' ? v.prompt.name : '');
+    setField(0);
+  }, [v.prompt]);
+  const fields: ('name' | 'pw' | 'confirm')[] =
+    v.prompt?.kind === 'admin-login' ? ['name', 'pw'] : v.prompt?.kind === 'new-password' ? ['pw', 'confirm'] : ['pw'];
+  const editing = fields[Math.min(field, fields.length - 1)]!;
+  const setters = { name: setName, pw: setPw, confirm: setConfirm };
 
   const presetOpts = (Object.keys(PRESETS) as PresetId[]).map((id) => ({ id, ...PRESETS[id] }));
   const runnerOpts = (Object.keys(RUNNERS) as RunnerId[]).map((id) => ({ id, title: RUNNERS[id].name, summary: RUNNERS[id].summary }));
-  const choiceScreen = v.screen === 'preset' ? presetOpts : v.screen === 'runner' ? runnerOpts : null;
+  const agentOpts = (Object.keys(AGENT_CHOICES) as AgentChoice[]).map((id) => ({ id, ...AGENT_CHOICES[id] }));
+  const choiceScreen = v.screen === 'preset' ? presetOpts : v.screen === 'runner' ? runnerOpts : v.screen === 'agent' ? agentOpts : null;
+  const managedHere = v.steps.some((s) => s.managed && s.status.kind !== 'done');
 
   useInput(
     (input, key) => {
       if (v.prompt) {
-        if (key.return) {
-          dispatch({ type: 'submitPassword', password: pw });
+        const last = field >= fields.length - 1;
+        if (key.return && !last) setField((f) => f + 1);
+        else if (key.return) {
+          dispatch({
+            type: 'submitPassword',
+            password: pw,
+            ...(v.prompt.kind === 'new-password' ? { confirm } : {}),
+            ...(v.prompt.kind === 'admin-login' ? { name } : {}),
+          });
           setPw('');
-        } else if (key.escape) {
+          setConfirm('');
+          setField(0);
+        } else if (key.tab || key.upArrow || key.downArrow) setField((f) => (f + (key.upArrow || key.shift ? fields.length - 1 : 1)) % fields.length);
+        else if (key.escape) {
           dispatch({ type: 'cancelPrompt' });
           setPw('');
-        } else if (key.backspace || key.delete) setPw((p) => p.slice(0, -1));
-        else if (input && !key.ctrl && !key.meta) setPw((p) => p + input);
+          setConfirm('');
+        } else if (key.backspace || key.delete) setters[editing]((p) => p.slice(0, -1));
+        else if (input && !key.ctrl && !key.meta) setters[editing]((p) => p + input);
         return;
       }
       if (input === 'q' || (key.ctrl && input === 'c')) {
@@ -180,7 +214,13 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
         const o = choiceScreen[Number(input) - 1];
         if (o) {
           setChoice(Number(input) - 1);
-          dispatch(v.screen === 'preset' ? { type: 'choosePreset', preset: o.id as PresetId } : { type: 'chooseRunner', runner: o.id as RunnerId });
+          dispatch(
+            v.screen === 'preset'
+              ? { type: 'choosePreset', preset: o.id as PresetId }
+              : v.screen === 'agent'
+                ? { type: 'chooseAgent', agent: o.id as AgentChoice }
+                : { type: 'chooseRunner', runner: o.id as RunnerId },
+          );
         }
         return;
       }
@@ -192,7 +232,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       else if (key.downArrow) setSel((s) => Math.min(v.steps.length - 1, s + 1));
       else if (key.return && selected) {
         const a = primaryAction(selected);
-        if (a === 'retry') dispatch({ type: 'retry', id: selected.id });
+        if (a === 'unlock') dispatch({ type: 'unlock' });
+        else if (a === 'retry') dispatch({ type: 'retry', id: selected.id });
         else if (selected.mode === 'guided') dispatch({ type: 'open', id: selected.id });
         else if (a) dispatch({ type: 'runStep', id: selected.id });
       } else if (input === 'a') dispatch({ type: 'applyAll' });
@@ -202,21 +243,30 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       else if (input === 's') dispatch({ type: 'skip' });
       else if (input === 'b') dispatch({ type: 'back' });
       else if (input === 'l' && v.logDir) dispatch({ type: 'openLogs' });
+      else if (input === 'u' && managedHere) dispatch({ type: 'unlock' });
+      else if (input === 'm' && v.managedScreens.length) {
+        // Standard user: step through the machine-wide screens, then back into the wizard.
+        const i = v.managedScreens.indexOf(v.screen);
+        const to = i + 1 < v.managedScreens.length ? v.managedScreens[i + 1]! : v.flow[0]!;
+        dispatch({ type: 'goto', screen: to });
+      }
     },
     { isActive: interactive },
   );
 
   const idx = v.flow.indexOf(v.screen);
-  const stepsVisible = (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner);
-  const hasAuto = stepsVisible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done');
-  const applyLabel = v.screen === 'preset' ? 'apply' : v.screen === 'runner' ? 'get it' : 'set up all';
+  const stepsVisible =
+    (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner) && (v.screen !== 'agent' || v.choices.agent === 'create');
+  const hasAuto = stepsVisible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed);
+  const applyLabel = v.screen === 'preset' ? 'apply' : v.screen === 'runner' ? 'get it' : v.screen === 'agent' ? 'create account' : 'set up all';
+  const agentHandoff = v.role === 'admin' && v.choices.agent === 'create';
 
   return (
     <Box flexDirection="column" paddingX={1}>
       <Box justifyContent="space-between">
         <Text>
           <Text bold color="cyan">maclab</Text>
-          <Text dimColor>  {idx + 1}/{v.flow.length} </Text>
+          <Text dimColor>  {idx < 0 ? 'managed by admin' : `${idx + 1}/${v.flow.length}`} </Text>
           <Text bold>{SCREEN_TITLES[v.screen]}</Text>
         </Text>
         {v.mode !== 'real' && (
@@ -226,7 +276,10 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           </Text>
         )}
       </Box>
-      <Text dimColor>{v.flow.map((s, i) => (i < idx ? '●' : i === idx ? '◉' : '○')).join(' ')}</Text>
+      <Text dimColor>
+        {v.flow.map((s, i) => (i < idx ? '●' : i === idx ? '◉' : '○')).join(' ')}
+        {v.role === 'standard' ? `  · standard account${v.unlockedAs ? ` · unlocked as ${v.unlockedAs}` : ''}` : ''}
+      </Text>
       <Box marginTop={1}>
         <Text>{SCREEN_WHY[v.screen]}</Text>
       </Box>
@@ -234,7 +287,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       {choiceScreen && (
         <Choice
           options={choiceScreen}
-          chosen={(v.screen === 'preset' ? v.choices.preset : v.choices.runner) as string | null}
+          chosen={(v.screen === 'preset' ? v.choices.preset : v.screen === 'agent' ? v.choices.agent : v.choices.runner) as string | null}
           cursor={choice}
         />
       )}
@@ -244,6 +297,15 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           <Text>{presetOpts[choice]!.consequences}</Text>
         </Box>
       )}
+      {v.screen === 'agent' && (
+        <Box borderStyle="round" borderColor="gray" paddingX={1} flexDirection="column">
+          <Text bold>ⓘ {agentOpts[choice % agentOpts.length]!.title}</Text>
+          <Text>{agentOpts[choice % agentOpts.length]!.info}</Text>
+        </Box>
+      )}
+      {managedHere && stepsVisible && (
+        <Text color="yellow">🔒 Greyed items change the whole Mac, so an administrator manages them. u: unlock</Text>
+      )}
 
       {v.steps.length > 0 && stepsVisible && (
         <Box flexDirection="column" marginTop={1}>
@@ -251,8 +313,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
             <Box key={s.id}>
               <Text color={i === sel ? 'cyan' : undefined}>{i === sel ? '❯ ' : '  '}</Text>
               <StatusIcon s={s.status} spin={spin} />
-              <Text dimColor={s.status.kind === 'done'}> {s.title.padEnd(28)}</Text>
-              <StepState s={s} />
+              <Text dimColor={s.status.kind === 'done' || s.managed}> {s.title.padEnd(28)}</Text>
+              {s.managed && s.status.kind !== 'done' ? <Text dimColor>managed by admin</Text> : <StepState s={s} />}
               {s.mode === 'guided' && s.status.kind !== 'done' && <Text color="yellow"> (your turn)</Text>}
             </Box>
           ))}
@@ -286,21 +348,50 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       )}
 
       {v.screen === 'connect' && <Connect v={v} />}
-      {v.screen === 'ready' && (
-        <Box marginTop={1}>
-          <Text color="green">✔ Ready. Press q to quit.</Text>
-        </Box>
-      )}
+      {v.screen === 'ready' &&
+        (agentHandoff ? (
+          <Box marginTop={1} flexDirection="column">
+            <Text color="green">✔ This Mac's part is done.</Text>
+            <Text>
+              Now log in as <Text bold>{AGENT_ACCOUNT}</Text> (on this Mac or over Screen Sharing) and open maclab there to finish: the runner,
+              Claude and Codex logins, and how to connect your phone.
+            </Text>
+            <Text dimColor>Press q to quit.</Text>
+          </Box>
+        ) : (
+          <Box marginTop={1}>
+            <Text color="green">✔ Ready. Press q to quit.</Text>
+          </Box>
+        ))}
 
       {v.prompt && (
         <Box marginTop={1} borderStyle="double" borderColor="yellow" paddingX={1} flexDirection="column">
-          <Text bold>Administrator password needed</Text>
-          <Text>maclab needs your password to {v.prompt.reason}.</Text>
-          <Text>
-            Password: {'•'.repeat(pw.length)}
-            <Text color="cyan">▌</Text>
+          <Text bold>
+            {v.prompt.kind === 'new-password'
+              ? `Password for the new "${v.prompt.account}" account`
+              : v.prompt.kind === 'admin-login'
+                ? 'Unlock with an administrator'
+                : 'Administrator password needed'}
           </Text>
-          <Text dimColor>enter: confirm · esc: cancel{v.mode !== 'real' ? ' · simulated: any password works, "wrong" fails' : ''}</Text>
+          <Text>
+            {v.prompt.kind === 'new-password'
+              ? `Choose a password (at least 8 characters). You'll use it to log in as ${v.prompt.account}.`
+              : v.prompt.kind === 'admin-login'
+                ? `An administrator's name and password, to ${v.prompt.reason}. Kept in memory until you quit.`
+                : `maclab needs your password to ${v.prompt.reason}.`}
+          </Text>
+          {fields.map((f) => (
+            <Text key={f} color={f === editing ? 'cyan' : undefined}>
+              {f === 'name' ? 'Name:     ' : f === 'confirm' ? 'Confirm:  ' : 'Password: '}
+              {f === 'name' ? name : '•'.repeat((f === 'pw' ? pw : confirm).length)}
+              {f === editing && <Text color="cyan">▌</Text>}
+            </Text>
+          ))}
+          {v.prompt.error && <Text color="red">{v.prompt.error}</Text>}
+          <Text dimColor>
+            {fields.length > 1 ? 'tab: next field · ' : ''}enter: {field < fields.length - 1 ? 'next' : 'confirm'} · esc: cancel
+            {v.mode !== 'real' ? ` · simulated: ${v.prompt.kind === 'new-password' ? 'nothing is created' : 'any password works, "wrong" fails'}` : ''}
+          </Text>
         </Box>
       )}
       {v.message && <Text color="yellow">{v.message}</Text>}
@@ -312,6 +403,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           {[
             stepsVisible && v.steps.length ? '↑↓ select · enter: action' : null,
             choiceScreen ? '1-2 choose' : null,
+            managedHere ? 'u: unlock' : null,
+            v.managedScreens.length ? 'm: machine screens' : null,
             hasAuto ? `a: ${applyLabel}` : null,
             'r: refresh',
             stepsVisible && v.steps.length ? 'c: commands' : null,

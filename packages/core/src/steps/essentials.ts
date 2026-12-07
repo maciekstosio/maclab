@@ -1,5 +1,5 @@
-import type { StepContext, StepDef } from '../types';
-import { PATHS, claudePath, firstLine, must, probe, run } from '../util';
+import type { Role, StepContext, StepDef } from '../types';
+import { PATHS, claudePath, firstLine, lastLine, must, probe, quote, run } from '../util';
 import { tailscaleCli } from './guided';
 
 async function version(ctx: StepContext, cmd: string, args = ['--version']) {
@@ -7,9 +7,39 @@ async function version(ctx: StepContext, cmd: string, args = ['--version']) {
   return r.code === 0 ? { ok: true, detail: firstLine(r.stdout) || 'installed' } : { ok: false, detail: 'not installed' };
 }
 
+/**
+ * The root script a standard user (after Unlock) runs brew through: Homebrew
+ * refuses root and must stay single-owner, so it runs as the owner of its prefix.
+ */
+export function brewAsOwnerScript(args: string[]): string {
+  return [
+    'set -e',
+    `owner=$(${PATHS.stat} -f %Su ${PATHS.homebrewPrefix})`,
+    'if [ -z "$owner" ] || [ "$owner" = root ]; then echo "Homebrew has no admin owner ($owner)" >&2; exit 1; fi',
+    // Homebrew needs a working directory its owner can read.
+    'cd /',
+    `${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${[PATHS.brew, 'install', ...args].map(quote).join(' ')}`,
+  ].join('\n');
+}
+
+const brewCommand = (args: string[]) => (_c: unknown, _sys: unknown, role: Role) =>
+  role === 'standard'
+    ? [`# as administrator: sudo -H -u <Homebrew's owner> ${PATHS.brew} install ${args.join(' ')}`]
+    : [`${PATHS.brew} install ${args.join(' ')}`];
+
 async function brewInstall(ctx: StepContext, args: string[]) {
   ctx.progress('installing');
-  await must(ctx, PATHS.brew, ['install', ...args], 30 * 60_000);
+  if (ctx.role === 'admin') {
+    await must(ctx, PATHS.brew, ['install', ...args], 30 * 60_000);
+    return;
+  }
+  // Standard user: only reachable after Unlock; runs as Homebrew's owner, never as root.
+  const r = await ctx.sys.execAsAdmin(brewAsOwnerScript(args), {
+    reason: `install ${args.at(-1)}`,
+    onLine: (l) => ctx.log(l),
+    timeoutMs: 30 * 60_000,
+  });
+  if (r.code !== 0) throw new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'brew failed');
 }
 
 export const essentialSteps: StepDef[] = [
@@ -34,7 +64,25 @@ export const essentialSteps: StepDef[] = [
       const flag = '/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress';
       ctx.progress('downloading');
       await must(ctx, '/usr/bin/touch', [flag]);
-      const list = await must(ctx, PATHS.softwareupdate, ['--list'], 5 * 60_000);
+      // Right after a restart (e.g. a fresh Mac) Apple's update service is busy with its own scan
+      // and `--list` just hangs. Give it a few minutes, then restart the service once and retry.
+      let list = await run(ctx, PATHS.softwareupdate, ['--list'], 3 * 60_000);
+      if (list.code !== 0) {
+        ctx.log("Apple's update service didn't answer (it's often busy right after a restart): restarting it and trying again.");
+        await ctx.sys.execAsAdmin(`${PATHS.launchctl} kickstart -k system/com.apple.softwareupdated`, {
+          reason: "restart Apple's update service",
+          onLine: (l) => ctx.log(l),
+          timeoutMs: 60_000,
+        });
+        await ctx.sys.sleep(5000);
+        list = await run(ctx, PATHS.softwareupdate, ['--list'], 6 * 60_000);
+      }
+      if (list.code !== 0)
+        throw new Error(
+          list.code === 128
+            ? "Apple's update service didn't answer for 9 minutes. Try again in a few minutes."
+            : firstLine(list.stderr) || `softwareupdate --list exited ${list.code}`,
+        );
       const label = latestCltLabel(list.stdout);
       if (!label) throw new Error('softwareupdate did not offer Command Line Tools');
       ctx.progress('installing');
@@ -89,7 +137,8 @@ export const essentialSteps: StepDef[] = [
     why: 'Clone, review and open pull requests from the terminal; agents use it too.',
     mode: 'auto',
     dependsOn: ['tool.homebrew'],
-    commands: () => [`${PATHS.brew} install gh`],
+    brew: true,
+    commands: brewCommand(['gh']),
     check: (ctx) => version(ctx, PATHS.gh),
     apply: (ctx) => brewInstall(ctx, ['gh']),
   },
@@ -101,7 +150,8 @@ export const essentialSteps: StepDef[] = [
     why: 'Installs per-project Node, Ruby, Java and more without fighting system versions.',
     mode: 'auto',
     dependsOn: ['tool.homebrew'],
-    commands: () => [`${PATHS.brew} install mise`],
+    brew: true,
+    commands: brewCommand(['mise']),
     check: (ctx) => version(ctx, PATHS.mise),
     apply: (ctx) => brewInstall(ctx, ['mise']),
   },
@@ -113,7 +163,8 @@ export const essentialSteps: StepDef[] = [
     why: 'Gives this Mac a private address your phone can reach from anywhere, with no open ports.',
     mode: 'auto',
     dependsOn: ['tool.homebrew'],
-    commands: () => [`${PATHS.brew} install --cask tailscale-app`],
+    brew: true,
+    commands: brewCommand(['--cask', 'tailscale-app']),
     async check(ctx) {
       // The app's binary can't run outside the desktop session (e.g. over SSH):
       // read the bundle's version instead of executing it.
@@ -155,7 +206,8 @@ export const essentialSteps: StepDef[] = [
     why: 'OpenAI\'s coding agent CLI. Both runners drive it.',
     mode: 'auto',
     dependsOn: ['tool.homebrew'],
-    commands: () => [`${PATHS.brew} install --cask codex`],
+    brew: true,
+    commands: brewCommand(['--cask', 'codex']),
     check: (ctx) => version(ctx, PATHS.codex),
     apply: (ctx) => brewInstall(ctx, ['--cask', 'codex']),
   },

@@ -1,12 +1,13 @@
 export * from './types';
 export * from './engine';
 export { PRESETS } from './steps/preset';
-export { RUNNERS, LAUNCH_AGENT_LABEL } from './steps/runner';
+export { RUNNERS, LAUNCH_AGENT_LABEL, appsDir } from './steps/runner';
+export { agentSteps, detectRole, createAgentScript } from './steps/agent';
 export { presetSteps } from './steps/preset';
-export { essentialSteps, latestCltLabel } from './steps/essentials';
+export { essentialSteps, latestCltLabel, brewAsOwnerScript } from './steps/essentials';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
-export { PATHS, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
+export { PATHS, AGENT_ACCOUNT, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
 export { tailscaleStatus } from './steps/guided';
 export { launchAgentPlist } from './steps/runner';
 
@@ -15,6 +16,7 @@ export const SCREEN_TITLES: Record<import('./types').ScreenId, string> = {
   essentials: 'Essentials',
   tailscale: 'Tailscale',
   remote: 'Remote access',
+  agent: 'Agent account',
   runner: 'Runner',
   accounts: 'Accounts',
   connect: 'How to connect',
@@ -26,6 +28,7 @@ export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
   essentials: 'The tools every other step needs. maclab installs them in order; you can retry anything that fails.',
   tailscale: 'Tailscale gives this Mac a private address reachable from your phone anywhere, without opening ports.',
   remote: 'For maintenance: SSH for terminal access, Screen Sharing to see and control the desktop.',
+  agent: 'Who runs the AI tools. A separate standard account keeps them away from admin rights; this account stays for managing the Mac.',
   runner: 'The app that runs your agents and that your phone connects to.',
   accounts: 'Sign the agent CLIs in on this Mac. Logins on your laptop do not carry over.',
   connect: 'Pair your phone (and optionally your laptop) with the runner on this Mac.',
@@ -33,6 +36,20 @@ export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
 };
 
 /** "How to connect" instructions per runner, shared by both UIs. */
+/** The two choices on the agent screen, shared by both UIs. */
+export const AGENT_CHOICES: Record<import('./types').AgentChoice, { title: string; summary: string; info: string }> = {
+  create: {
+    title: 'Create an "agent" account (recommended)',
+    summary: 'AI tools run in a standard account; this admin account stays for management.',
+    info: 'maclab creates a standard (non-admin) account named "agent". You then log in as agent, on this Mac or over Screen Sharing, and open maclab there to install the runner, sign in to Claude and Codex, and pair your phone. Agents can install what they need with mise, but cannot change the system or run sudo.',
+  },
+  self: {
+    title: 'Use this account',
+    summary: 'Single-user setup: the runner and AI tools run here, with admin rights.',
+    info: 'Simpler, but anything an agent runs can use this account\'s administrator rights. You can still create the agent account later.',
+  },
+};
+
 export const CONNECT_GUIDE: Record<import('./types').RunnerId, { phone: string[]; laptop: string[]; appStore: string }> = {
   orca: {
     appStore: 'https://apps.apple.com/us/app/orca-ide/id6766130217',

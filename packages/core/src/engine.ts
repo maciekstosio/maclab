@@ -1,3 +1,4 @@
+import { agentSteps, detectRole } from './steps/agent';
 import { accountSteps, runnerSteps } from './steps/runner';
 import { essentialSteps } from './steps/essentials';
 import { guidedSteps, tailscaleStatus } from './steps/guided';
@@ -10,6 +11,8 @@ import type {
   Mode,
   Override,
   Prompt,
+  PromptAnswer,
+  Role,
   ScreenId,
   StepContext,
   StepDef,
@@ -18,9 +21,26 @@ import type {
   System,
   ViewState,
 } from './types';
-import { FLOW, OVERRIDES } from './types';
+import { FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES } from './types';
 
-export const ALL_STEPS: StepDef[] = [...presetSteps, ...essentialSteps, ...guidedSteps, ...runnerSteps, ...accountSteps];
+export const ALL_STEPS: StepDef[] = [...presetSteps, ...essentialSteps, ...guidedSteps, ...agentSteps, ...runnerSteps, ...accountSteps];
+
+/**
+ * The wizard for a role and its choices:
+ *   admin + create:  machine-wide screens, then the agent account; agent does the rest at its login.
+ *   admin + self (or not chosen yet): everything, in this account.
+ *   standard:        the per-user part only.
+ */
+export function flowFor(role: Role, choices: Pick<Choices, 'agent'>): ScreenId[] {
+  if (role === 'standard') return ['runner', 'accounts', 'connect', 'ready'];
+  if (choices.agent === 'create') return [...MACHINE_SCREENS, 'agent', 'ready'];
+  return FLOW;
+}
+
+/** Needs administrator rights: admin batches, password installs and Homebrew. */
+export const needsAdmin = (s: StepDef) => !!s.admin || !!s.password || !!s.brew;
+
+const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null };
 
 /** Named override sets: `--as <name>`. */
 export const OVERRIDE_SETS: Record<string, { description: string; overrides: (ids: string[]) => Record<string, Override> }> = {
@@ -50,7 +70,8 @@ export const OVERRIDE_SETS: Record<string, { description: string; overrides: (id
   },
 };
 
-const STATE_VERSION = 1;
+/** 2: choices.agent. Version 1 files still load (agent: not chosen). */
+const STATE_VERSION = 2;
 const LOG_LIMIT = 200;
 
 /** 2026-12-07_10-47-28 (UTC): sortable, safe in paths. */
@@ -68,6 +89,8 @@ export interface EngineOptions {
   /** hybrid/test: applies are simulated and overrides apply. Default: from the System's kind. */
   mode?: Mode;
   overrides?: Record<string, Override>;
+  /** Who runs maclab. Default: `id -Gn` (real/hybrid), admin in test mode. */
+  role?: Role;
   /** Simulated timing: 1 realistic, 0 instant. */
   speed?: number;
   /** Re-check guided/action steps while their screen is visible. 0 disables. */
@@ -78,7 +101,11 @@ export interface EngineOptions {
 export class Engine {
   readonly mode: Mode;
   private screen: ScreenId = 'preset';
-  private choices: Choices = { preset: null, runner: null };
+  private choices: Choices = { ...EMPTY_CHOICES };
+  private role: Role = 'admin';
+  private readonly roleOption: Role | undefined;
+  /** Standard user: the administrator whose name + password unlocked admin work. */
+  private unlockedAs: string | null = null;
   private status = new Map<string, StepStatus>();
   private real = new Map<string, CheckResult>();
   private overrides = new Map<string, Override>();
@@ -90,7 +117,7 @@ export class Engine {
   private readonly applying = new Set<string>();
   private busy = false;
   private prompt: Prompt | null = null;
-  private promptResolve: ((v: string | null) => void) | null = null;
+  private promptResolve: ((v: PromptAnswer | null) => void) | null = null;
   private message: string | null = null;
   private connect: ConnectInfo = { tailscaleName: null, tailscaleIp: null };
   private listeners = new Set<(v: ViewState) => void>();
@@ -110,6 +137,8 @@ export class Engine {
     this.steps = opts.steps ?? ALL_STEPS;
     this.pollMs = opts.pollMs ?? (this.mode === 'test' ? 0 : 3000);
     this.speed = opts.speed ?? (this.mode === 'test' ? 0 : 1);
+    this.roleOption = opts.role;
+    if (opts.role) this.role = opts.role;
     for (const [id, v] of Object.entries(opts.overrides ?? {})) this.setOverride(id, v);
     if (this.mode === 'real') sys.setPasswordProvider?.((reason) => this.askPassword(reason));
   }
@@ -121,11 +150,14 @@ export class Engine {
   // ── public API ────────────────────────────────────────────────
 
   async start(): Promise<void> {
+    this.role = this.roleOption ?? (this.mode === 'test' ? 'admin' : await detectRole(this.sys));
     const saved = await this.load();
     if (saved) {
       this.screen = saved.screen;
-      this.choices = saved.choices;
+      this.choices = { ...EMPTY_CHOICES, ...saved.choices };
     }
+    // Resume inside this user's wizard; anything else starts at its first screen.
+    if (!saved || !this.flow.includes(this.screen)) this.screen = this.flow[0]!;
     if (this.simulated) await this.checkAll();
     await this.enter(this.screen);
   }
@@ -143,21 +175,46 @@ export class Engine {
     return () => this.listeners.delete(fn);
   }
 
+  get flow(): ScreenId[] {
+    return flowFor(this.role, this.choices);
+  }
+
+  /** Standard users may look at the machine-wide screens (greyed, Unlock). */
+  get managedScreens(): ScreenId[] {
+    return this.role === 'standard' ? MACHINE_SCREENS : [];
+  }
+
+  private reachable(screen: ScreenId): boolean {
+    return this.flow.includes(screen) || this.managedScreens.includes(screen);
+  }
+
+  /** A standard user who hasn't unlocked can't run this step. */
+  private managed(s: StepDef): boolean {
+    return this.role === 'standard' && !this.unlockedAs && needsAdmin(s);
+  }
+
   view(): ViewState {
     const steps = this.screenSteps(this.screen).map((s) => this.stepView(s));
-    const allDone = steps.every((s) => s.status.kind === 'done');
+    const inFlow = this.flow.includes(this.screen);
+    // Greyed steps don't hold a standard user up; outside the wizard nothing does.
+    const allDone = !inFlow || steps.every((s) => s.status.kind === 'done' || s.managed);
     const needsChoice =
-      (this.screen === 'preset' && !this.choices.preset) || (this.screen === 'runner' && !this.choices.runner);
+      (this.screen === 'preset' && !this.choices.preset && inFlow) ||
+      (this.screen === 'runner' && !this.choices.runner) ||
+      (this.screen === 'agent' && !this.choices.agent);
     return {
       mode: this.mode,
+      role: this.role,
+      unlockedAs: this.unlockedAs,
       screen: this.screen,
-      flow: FLOW,
+      flow: this.flow,
+      managedScreens: this.managedScreens,
       choices: { ...this.choices },
       steps,
       allSteps: this.simulated ? this.steps.filter((s) => s.appliesTo?.(this.choices) ?? true).map((s) => this.stepView(s)) : [],
       busy: this.busy,
       canNext: !this.busy && !needsChoice && allDone && this.screen !== 'ready',
-      canSkip: !this.busy && !needsChoice && !allDone && this.screen !== 'ready',
+      canSkip: !this.busy && !needsChoice && !allDone && this.screen !== 'ready' && inFlow,
       prompt: this.prompt,
       connect: { ...this.connect },
       user: this.sys.user,
@@ -181,6 +238,15 @@ export class Engine {
         await this.save();
         await this.checkScreen();
         return;
+      case 'chooseAgent':
+        if (this.busy || this.role !== 'admin') return;
+        this.choices.agent = intent.agent;
+        await this.save();
+        this.emit(); // the flow changed, even if this screen has no steps to check
+        await this.checkScreen();
+        return;
+      case 'unlock':
+        return this.guard(() => this.unlock());
       case 'applyAll':
         return this.applyAll();
       case 'runStep':
@@ -216,7 +282,7 @@ export class Engine {
         await this.checkAll();
         return;
       case 'submitPassword':
-        return this.resolvePrompt(intent.password);
+        return this.answerPrompt({ password: intent.password, confirm: intent.confirm, name: intent.name });
       case 'cancelPrompt':
         return this.resolvePrompt(null);
     }
@@ -229,13 +295,16 @@ export class Engine {
   }
 
   private async move(delta: number): Promise<void> {
-    const i = FLOW.indexOf(this.screen) + delta;
-    const next = FLOW[Math.max(0, Math.min(FLOW.length - 1, i))]!;
+    const flow = this.flow;
+    const at = flow.indexOf(this.screen);
+    // From a machine-wide screen outside a standard user's wizard, both ways lead back into it.
+    const i = at < 0 ? 0 : at + delta;
+    const next = flow[Math.max(0, Math.min(flow.length - 1, i))]!;
     await this.enter(next);
   }
 
   private async enter(screen: ScreenId): Promise<void> {
-    this.screen = screen;
+    this.screen = this.reachable(screen) ? screen : this.flow[0]!;
     await this.save();
     this.emit();
     if (screen === 'connect' || screen === 'ready') await this.refreshConnect();
@@ -340,7 +409,7 @@ export class Engine {
 
   private async applyAll(): Promise<void> {
     await this.guard(async () => {
-      const steps = this.screenSteps(this.screen).filter((s) => s.mode === 'auto');
+      const steps = this.screenSteps(this.screen).filter((s) => s.mode === 'auto' && !this.managed(s));
       const todo = steps.filter((s) => this.status.get(s.id)?.kind !== 'done');
       for (const s of todo) this.set(s.id, { kind: 'queued' });
 
@@ -353,15 +422,15 @@ export class Engine {
   }
 
   private async runAdminBatch(steps: StepDef[]): Promise<void> {
-    const lines = steps.flatMap((s) => s.commands?.(this.choices, this.sys) ?? []);
+    const lines = steps.flatMap((s) => s.commands?.(this.choices, this.sys, this.role) ?? []);
     for (const s of steps) {
       this.set(s.id, { kind: 'running', phase: 'applying' });
-      this.log(s.id, ...(s.commands?.(this.choices, this.sys) ?? []).map((l) => `# ${l}`));
+      this.log(s.id, ...(s.commands?.(this.choices, this.sys, this.role) ?? []).map((l) => `# ${l}`));
     }
     const reason = 'change power and firewall settings';
     let result;
     if (this.simulated) {
-      result = await this.simulatedPassword(reason);
+      result = this.unlockedAs ? { code: 0, stderr: '' } : await this.simulatedPassword(reason);
       if (result.code === 0) {
         await this.pause(600);
         for (const s of steps) {
@@ -396,6 +465,10 @@ export class Engine {
   private async runOne(id: string): Promise<void> {
     const step = this.steps.find((s) => s.id === id);
     if (!step) return;
+    if (this.managed(step)) {
+      this.message = `${step.title} is managed by an administrator. Unlock to change it.`;
+      return;
+    }
     if (step.admin && !step.apply) return this.runAdminBatch([step]);
     await this.runStep(step);
   }
@@ -431,8 +504,12 @@ export class Engine {
   /** Plays an apply without touching the Mac: progress, log, password, then marks it done. */
   private async simulateApply(step: StepDef): Promise<void> {
     const log = (l: string) => this.log(step.id, l);
-    for (const c of step.commands?.(this.choices, this.sys) ?? []) log(`[simulated] $ ${c}`);
-    if (step.password) {
+    for (const c of step.commands?.(this.choices, this.sys, this.role) ?? []) log(`[simulated] $ ${c}`);
+    if (step.newPasswordFor) {
+      const pw = await this.askNewPassword(step.newPasswordFor);
+      if (pw === null) throw new Error('Cancelled at the password prompt');
+    }
+    if (step.password && !this.unlockedAs) {
       const r = await this.simulatedPassword(`install ${step.title}`);
       if (r.code !== 0) throw new Error(/cancel/i.test(r.stderr) ? 'Cancelled at the password prompt' : r.stderr);
     }
@@ -466,6 +543,28 @@ export class Engine {
     return null;
   }
 
+  /** Standard user: asks for an administrator's name + password until they work or the person cancels. */
+  private async unlock(): Promise<void> {
+    if (this.role !== 'standard' || this.unlockedAs) return;
+    let error: string | undefined;
+    let name = '';
+    for (;;) {
+      const a = await this.ask({ kind: 'admin-login', reason: 'make changes that need an administrator', name, ...(error ? { error } : {}) });
+      if (!a) return;
+      name = (a.name ?? '').trim();
+      if (!name || !a.password) {
+        error = 'Enter an administrator\'s name and password.';
+        continue;
+      }
+      const ok = this.simulated ? a.password !== 'wrong' : ((await this.sys.unlock?.(name, a.password)) ?? false);
+      if (ok) {
+        this.unlockedAs = name;
+        return;
+      }
+      error = this.simulated ? 'Incorrect name or password (simulated)' : 'That name and password are not an administrator\'s on this Mac.';
+    }
+  }
+
   private async simulatedPassword(reason: string): Promise<{ code: number; stderr: string }> {
     const pw = await this.askPassword(reason);
     if (pw === null) return { code: 1, stderr: 'User canceled.' };
@@ -491,17 +590,44 @@ export class Engine {
     }
   }
 
-  // ── password prompt ───────────────────────────────────────────
+  // ── prompts ───────────────────────────────────────────────────
 
-  private askPassword(reason: string): Promise<string | null> {
+  private ask(prompt: Prompt): Promise<PromptAnswer | null> {
     return new Promise((resolve) => {
-      this.prompt = { kind: 'password', reason };
+      this.prompt = prompt;
       this.promptResolve = resolve;
       this.emit();
     });
   }
 
-  private resolvePrompt(v: string | null): void {
+  private async askPassword(reason: string): Promise<string | null> {
+    return (await this.ask({ kind: 'password', reason }))?.password ?? null;
+  }
+
+  private async askNewPassword(account: string): Promise<string | null> {
+    return (await this.ask({ kind: 'new-password', reason: `choose a password for the "${account}" account`, account }))?.password ?? null;
+  }
+
+  /** Checks a new password here, so every front end gets the same rules; a refused answer keeps the prompt open. */
+  private answerPrompt(a: PromptAnswer): void {
+    const p = this.prompt;
+    if (p?.kind === 'new-password') {
+      const error =
+        a.password.length < MIN_PASSWORD_LENGTH
+          ? `Use at least ${MIN_PASSWORD_LENGTH} characters.`
+          : a.password !== a.confirm
+            ? 'The passwords don\'t match.'
+            : null;
+      if (error) {
+        this.prompt = { ...p, error };
+        this.emit();
+        return;
+      }
+    }
+    this.resolvePrompt(a);
+  }
+
+  private resolvePrompt(v: PromptAnswer | null): void {
     const r = this.promptResolve;
     this.prompt = null;
     this.promptResolve = null;
@@ -515,8 +641,11 @@ export class Engine {
     return {
       sys: this.sys,
       choices: this.choices,
+      role: this.role,
       log: (line) => this.log(step.id, line),
       progress: (phase, fraction) => this.set(step.id, { kind: 'running', phase, progress: fraction }),
+      askNewPassword: (account) => this.askNewPassword(account),
+      askPassword: (reason) => this.askPassword(reason),
     };
   }
 
@@ -529,10 +658,11 @@ export class Engine {
       goal: typeof s.goal === 'function' ? s.goal(this.choices) : (s.goal ?? null),
       mode: s.mode,
       admin: !!s.admin || !!s.password,
+      managed: this.managed(s),
       status: this.status.get(s.id) ?? { kind: 'unknown' },
       real: this.real.get(s.id) ?? null,
       override: this.overrides.get(s.id) ?? null,
-      commands: s.commands?.(this.choices, this.sys) ?? [],
+      commands: s.commands?.(this.choices, this.sys, this.role) ?? [],
       log: this.logs.get(s.id) ?? [],
       guide: s.guide,
       actionLabel: s.actionLabel,
@@ -593,8 +723,8 @@ export class Engine {
       const text = await this.sys.readFile(this.statePath);
       if (!text) return null;
       const s = JSON.parse(text) as Saved;
-      if (s.version !== STATE_VERSION || !FLOW.includes(s.screen)) return null;
-      return s;
+      if ((s.version !== 1 && s.version !== STATE_VERSION) || !FLOW.includes(s.screen)) return null;
+      return { ...s, choices: { ...EMPTY_CHOICES, ...s.choices } };
     } catch {
       return null;
     }

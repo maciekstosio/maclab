@@ -48,6 +48,58 @@ await shot('5-essentials-done');
 await click('panel-toggle');
 await page.getByTestId('override-tool.gh').selectOption('fail-once');
 await shot('6-override-panel');
+await click('panel-toggle');
 
+// Agent account: create it; the new password is checked before the admin password is asked.
+await click('nav-agent');
+await click('choose-create');
+await page.getByTestId('step-account.agent').waitFor();
+await shot('7-agent-choice');
+await click('apply');
+await page.getByTestId('password-confirm').waitFor();
+await page.getByTestId('password').fill('agent-pass');
+await page.getByTestId('password-confirm').fill('agent-typo');
+await click('password-ok');
+await page.getByTestId('prompt-error').waitFor();
+await shot('8-new-password-mismatch');
+await page.getByTestId('password').fill('agent-pass');
+await page.getByTestId('password-confirm').fill('agent-pass');
+await click('password-ok');
+await page.getByTestId('password-confirm').waitFor({ state: 'detached' });
+await page.getByTestId('password').fill('secret');
+await click('password-ok');
+await page.waitForSelector('[data-testid="step-account.agent"].done');
+await click('next');
+await page.getByTestId('ready').waitFor();
+await shot('9-ready-admin-handoff');
 await app.close();
+
+// A standard user: the per-user part, machine-wide screens greyed until Unlock.
+const std = await electron.launch({
+  executablePath: join(root, 'node_modules/.bin/electron'),
+  args: [root, '--test', '--role', 'standard'],
+  env: { ...process.env, MACLAB_DEBUG: '1' },
+});
+const p2 = await std.firstWindow();
+const shot2 = (name: string) => p2.screenshot({ path: join(shots, `drive-${name}.png`) });
+await p2.getByTestId('choose-orca').waitFor();
+await p2.getByTestId('choose-orca').click();
+await p2.getByTestId('step-runner.app').waitFor();
+await shot2('10-standard-runner');
+await p2.getByTestId('nav-essentials').click();
+await p2.getByTestId('unlock').waitFor();
+await shot2('11-standard-managed');
+await p2.getByTestId('unlock').click();
+await p2.getByTestId('admin-name').fill('admin');
+await p2.getByTestId('password').fill('wrong');
+await p2.getByTestId('password-ok').click();
+await p2.getByTestId('prompt-error').waitFor();
+await shot2('12-unlock-wrong');
+await p2.getByTestId('password').fill('secret');
+await p2.getByTestId('password-ok').click();
+await p2.getByTestId('admin-name').waitFor({ state: 'detached' });
+await p2.getByTestId('apply').click();
+await p2.waitForFunction(() => document.querySelectorAll('.step.done').length >= 7, null, { timeout: 30000 });
+await shot2('13-standard-unlocked-installed');
+await std.close();
 console.log('screenshots in', shots);
