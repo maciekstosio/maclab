@@ -41,6 +41,7 @@ MACLAB_SCREENSHOT=/tmp/d.png MACLAB_SCREENSHOT_HEIGHT=1500 …electron apps/desk
 bun run capture --label <name>                            # record read-only command output as fixtures
 bun run e2e                                               # real run in a throwaway Tart VM (needs tart + Local Network access)
 bun run e2e -- --record                                   # same, plus a video of the VM window in e2e/results/<run>/
+bun run e2e -- --android                                  # also install Java + the Android SDK for real (a few GB)
 bun run pr-shots <pr> <files…>                            # publish screenshots for a PR, prints Markdown to paste
 ```
 

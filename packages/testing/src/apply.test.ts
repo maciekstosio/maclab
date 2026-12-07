@@ -475,11 +475,17 @@ describe('mobile packages', () => {
     expect(sys.calls).toContain(`${PATHS.bash} ${file}`);
     expect(sys.calls.some((c) => c.startsWith('(admin)'))).toBe(false);
     const script = (await sys.readFile(file))!;
-    for (const part of ['sm --licenses', `${PATHS.mise} where java`, 'grep -oE \'platforms;android-[0-9]+ \'', 'google_apis;arm64-v8a', 'avdmanager" create avd -n maclab', 'export ANDROID_HOME='])
+    for (const part of ['sm --licenses', `${PATHS.mise} where java`, 'grep -oE \'platforms;android-[0-9]+ \'', 'google_apis;arm64-v8a', '"cmdline-tools;latest"', '"$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n maclab', 'export ANDROID_HOME='])
       expect(script).toContain(part);
     // Syntax only (bash -n runs nothing).
     const check = Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) });
     expect(check.stderr.toString()).toBe('');
     expect(check.exitCode).toBe(0);
+  });
+
+  test('Android SDK: a failure reports sdkmanager\'s own error line (seen in the VM), not the "null" after it', async () => {
+    const out = 'Loading local repository...\nError: Package path is not valid. Valid system image paths are:\nnull\n';
+    const sys = new RecordingSystem((cmd) => (cmd === PATHS.bash ? { code: 1, stdout: out, stderr: '' } : ok));
+    await expect(apply('pkg.android-sdk', sys)).rejects.toThrow('Error: Package path is not valid. Valid system image paths are:');
   });
 });

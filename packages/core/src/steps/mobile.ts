@@ -2,7 +2,7 @@
 // Xcode (xcodes, signed in with an Apple ID through maclab's dialog), the iOS
 // Simulator, and the Android SDK (command-line tools, per user).
 import type { StepContext, StepDef } from '../types';
-import { PATHS, firstLine, lastLine, probe, run } from '../util';
+import { PATHS, lastLine, probe, run } from '../util';
 import { brewCommand, brewRun } from './essentials';
 
 const XCODE_ID = 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"';
@@ -69,6 +69,17 @@ export function pkgRevision(props: string | null): string | null {
   return props ? (/^Pkg\.Revision=(.+)$/m.exec(props)?.[1]?.trim() ?? null) : null;
 }
 
+/** The last "Error: …" line of sdkmanager / avdmanager output (they print "null" after it). */
+export function errorLine(out: string): string | null {
+  return (
+    out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => /^error\b/i.test(l))
+      .at(-1) ?? null
+  );
+}
+
 export const androidSdk = (home: string) => `${home}/Library/Android/sdk`;
 export const AVD_NAME = 'maclab';
 
@@ -94,10 +105,11 @@ export function androidSdkScript(): string {
     "image=$(printf '%s\\n' \"$list\" | grep -oE \"system-images;android-$api;google_apis;arm64-v8a\" | head -1)",
     '[ -n "$platform" ] && [ -n "$build" ] || { echo "sdkmanager listed no platform or build-tools" >&2; exit 1; }',
     'echo "Installing $platform, $build${image:+, $image}"',
-    'sm --install platform-tools emulator "$platform" "$build" ${image:+"$image"}',
+    // The SDK gets its own cmdline-tools: Homebrew's avdmanager only sees images next to itself.
+    'sm --install "cmdline-tools;latest" platform-tools emulator "$platform" "$build" ${image:+"$image"}',
     'yes | sm --licenses >/dev/null || true',
     `if [ -n "$image" ] && [ ! -f "$HOME/.android/avd/${AVD_NAME}.ini" ]; then`,
-    `  echo no | ANDROID_HOME="$SDK" "$TOOLS/avdmanager" create avd -n ${AVD_NAME} -k "$image"`,
+    `  echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n ${AVD_NAME} -k "$image"`,
     'fi',
     'if ! grep -q ANDROID_HOME "$HOME/.zprofile" 2>/dev/null; then',
     "  printf '\\n# Android SDK (added by maclab)\\nexport ANDROID_HOME=\"$HOME/Library/Android/sdk\"\\nexport PATH=\"$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH\"\\n' >> \"$HOME/.zprofile\"",
@@ -228,7 +240,7 @@ export const androidSteps: StepDef[] = [
       await ctx.sys.writeFile(file, androidSdkScript());
       ctx.progress('downloading');
       const r = await run(ctx, PATHS.bash, [file], 2 * 60 * 60_000);
-      if (r.code !== 0) throw new Error(lastLine(r.stderr) || firstLine(r.stdout) || 'sdkmanager failed');
+      if (r.code !== 0) throw new Error(errorLine(`${r.stdout}\n${r.stderr}`) || 'sdkmanager failed');
     },
   },
 ];
