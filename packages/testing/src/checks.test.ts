@@ -63,6 +63,8 @@ describe('preset checks', () => {
   test('automatic login: missing key (real) and set to this user', async () => {
     expect(await check('preset.autologin', answering({ [AUTOLOGIN]: 'autologin-user' }))).toEqual({ ok: false, detail: 'Automatic login is off' });
     expect(await check('preset.autologin', answering({ [AUTOLOGIN]: 'autologin-user.set' }))).toMatchObject({ ok: true });
+    // Another account logging in automatically counts too (agent's Doctor while admin logs in).
+    expect(await check('preset.autologin', new RecordingSystem((cmd, args) => ([cmd, ...args].join(' ') === AUTOLOGIN ? { code: 0, stdout: 'someone-else\n', stderr: '' } : undefined)))).toEqual({ ok: true, detail: 'Logs in automatically as someone-else' });
   });
 
   test('screensaver idle time: 0 (real) and never set', async () => {
@@ -193,5 +195,112 @@ describe('roles and the agent account', () => {
     expect(await check('runner.app', answering({}, [`${HOME}/Applications/Orca.app`]), orca, 'standard')).toEqual({ ok: true, detail: 'Orca is installed in ~/Applications' });
     expect(await check('runner.app', answering({}, [`${HOME}/Applications/Orca.app`]), orca, 'admin')).toMatchObject({ ok: true });
     expect(await check('runner.app', answering({}), orca, 'standard')).toEqual({ ok: false, detail: 'Orca is not installed' });
+  });
+});
+
+describe('doctor checks', () => {
+  const CONSOLE = `${PATHS.stat} -f %Su /dev/console`;
+  const WHO = PATHS.who;
+  const DF = `${PATHS.df} -k /`;
+  const AUTO = `${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} AutomaticallyInstallMacOSUpdates`;
+  const orca: Choices = { preset: 'gui-host', runner: 'orca', agent: null };
+
+  test('who is logged in: console user + other desktop sessions (real), SSH sessions, nobody at the screen', async () => {
+    // Real: this account at the screen, another one switched out; local terminals aren't listed.
+    expect(await check('doctor.sessions', answering({ [CONSOLE]: 'stat-console', [WHO]: 'who' }))).toEqual({
+      ok: true,
+      detail: 'admin at the screen · user2 also logged in',
+    });
+    expect(await check('doctor.sessions', answering({ [CONSOLE]: 'stat-console', [WHO]: 'who.ssh' }))).toEqual({
+      ok: true,
+      detail: 'admin at the screen · agent also logged in · admin over SSH (2 sessions)',
+    });
+    expect(await check('doctor.sessions', answering({ [CONSOLE]: 'stat-console.loginwindow', [WHO]: 'who.ssh' }))).toEqual({
+      ok: true,
+      detail: 'Nobody at the screen · agent also logged in · admin over SSH (2 sessions)',
+    });
+    expect(await check('doctor.sessions', answering({}))).toEqual({ ok: true, detail: "Couldn't tell" });
+  });
+
+  test('free disk space: plenty (real), low, unreadable', async () => {
+    expect(await check('doctor.disk', answering({ [DF]: 'df-k' }))).toEqual({ ok: true, detail: '348 GB free of 494 GB' });
+    expect(await check('doctor.disk', answering({ [DF]: 'df-k.low' }))).toEqual({ ok: false, detail: '12 GB free of 494 GB' });
+    expect(await check('doctor.disk', answering({}))).toEqual({ ok: false, detail: "Couldn't read free space" });
+  });
+
+  test('runner running: process name from the bundle, else the app name; not installed', async () => {
+    const exe = `${PATHS.defaults} read /Applications/Orca.app/Contents/Info CFBundleExecutable`;
+    const pgrep = `${PATHS.pgrep} -x Orca`;
+    const app = ['/Applications/Orca.app'];
+    expect(await check('doctor.runner-running', answering({ [exe]: 'runner-executable-orca.installed', [pgrep]: 'pgrep-orca.running' }, app), orca)).toEqual({
+      ok: true,
+      detail: 'Orca is running',
+    });
+    // Real: no Info.plist answer → falls back to "Orca"; pgrep finds nothing (exit 1).
+    const sys = answering({ [exe]: 'runner-executable-orca', [pgrep]: 'pgrep-orca' }, app);
+    expect(await check('doctor.runner-running', sys, orca)).toEqual({ ok: false, detail: 'Orca is not running' });
+    expect(sys.calls).toContain(pgrep);
+    expect(await check('doctor.runner-running', answering({}), orca)).toEqual({ ok: false, detail: 'Orca is not installed' });
+    // T3 Code in ~/Applications (standard user).
+    const t3 = new RecordingSystem((c, a) => (c === PATHS.pgrep && a[1] === 'T3 Code' ? { code: 0, stdout: '7\n', stderr: '' } : undefined), {}, [`${HOME}/Applications/T3 Code.app`]);
+    expect(await check('doctor.runner-running', t3, { preset: null, runner: 't3code', agent: null }, 'standard')).toEqual({ ok: true, detail: 'T3 Code is running' });
+  });
+
+  test('automatic macOS installs: off (real), never set (the default: on)', async () => {
+    expect(await check('doctor.autoupdate', answering({ [AUTO]: 'softwareupdate-autoinstall' }))).toEqual({ ok: true, detail: 'Updates wait for you' });
+    expect(await check('doctor.autoupdate', answering({ [AUTO]: 'softwareupdate-autoinstall.missing' }))).toEqual({
+      ok: false,
+      detail: 'macOS installs updates by itself (the default)',
+    });
+    expect(await check('doctor.autoupdate', new RecordingSystem(() => ({ code: 0, stdout: '1\n', stderr: '' })))).toEqual({ ok: false, detail: 'macOS installs updates by itself' });
+  });
+});
+
+describe('update checks', () => {
+  const RECOMMENDED = `${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} RecommendedUpdates`;
+  const LAST = `${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} LastSuccessfulDate`;
+  const BREW = `${PATHS.brew} outdated --json=v2`;
+  const MISE = `${PATHS.mise} outdated --json`;
+
+  test('macOS: nothing pending (real), pending titles, never scanned', async () => {
+    expect(await check('update.macos', answering({ [RECOMMENDED]: 'softwareupdate-recommended', [LAST]: 'softwareupdate-lastsuccessful' }))).toEqual({
+      ok: true,
+      detail: 'Up to date (checked 2026-12-06)',
+    });
+    expect(await check('update.macos', answering({ [RECOMMENDED]: 'softwareupdate-recommended.pending', [LAST]: 'softwareupdate-lastsuccessful' }))).toEqual({
+      ok: false,
+      detail: '2 pending: macOS Tahoe 27.2.2, Command Line Tools for Xcode 26.7',
+    });
+    expect(await check('update.macos', answering({}))).toEqual({ ok: true, detail: 'Up to date' });
+  });
+
+  test('Homebrew: nothing outdated (real, as a standard user), outdated list, not installed; never updates brew itself', async () => {
+    const envs: (Record<string, string> | undefined)[] = [];
+    const sys = answering({ [BREW]: 'brew-outdated' });
+    const exec = sys.exec.bind(sys);
+    sys.exec = (c, a, o) => (envs.push(o?.env), exec(c, a, o));
+    expect(await check('update.brew', sys)).toEqual({ ok: true, detail: 'Everything up to date' });
+    expect(envs[0]).toEqual({ HOMEBREW_NO_AUTO_UPDATE: '1' });
+    expect(await check('update.brew', answering({ [BREW]: 'brew-outdated.some' }))).toEqual({
+      ok: false,
+      detail: '4 outdated: gh 2.60.0 → 2.61.0, mise 2026.11.4 → 2026.12.0, git 2.51.0 → 2.52.0, …',
+    });
+    expect(await check('update.brew', answering({}))).toEqual({ ok: false, detail: 'Homebrew is not installed' });
+  });
+
+  test('mise: outdated tools (real), none', async () => {
+    expect(await check('update.mise', answering({ [MISE]: 'mise-outdated' }))).toEqual({ ok: false, detail: '2 outdated: node 26.13.1 → 26.14.0, pnpm 12.25.1 → 12.26.0' });
+    expect(await check('update.mise', answering({ [MISE]: 'mise-outdated.none' }))).toEqual({ ok: true, detail: 'Everything up to date' });
+    expect(await check('update.mise', answering({}))).toEqual({ ok: false, detail: 'mise is not installed' });
+  });
+
+  test('every new query is on the hybrid allowlist', () => {
+    for (const c of [RECOMMENDED, LAST, BREW, MISE, `${PATHS.stat} -f %Su /dev/console`, PATHS.who, `${PATHS.df} -k /`, `${PATHS.pgrep} -x Orca`]) {
+      const [cmd, ...args] = c.split(' ');
+      expect({ c, ok: isReadOnlyCommand(cmd!, args, HOME) }).toEqual({ c, ok: true });
+    }
+    expect(isReadOnlyCommand(PATHS.defaults, ['read', '/Applications/T3 Code.app/Contents/Info', 'CFBundleExecutable'], HOME)).toBe(true);
+    expect(isReadOnlyCommand(PATHS.defaults, ['read', `${HOME}/Applications/T3 Code.app/Contents/Info`, 'CFBundleExecutable'], HOME)).toBe(true);
+    expect(isReadOnlyCommand(PATHS.pgrep, ['-x', 'T3 Code (Beta)'], HOME)).toBe(true);
   });
 });

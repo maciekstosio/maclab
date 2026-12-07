@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/pgrep -x Orca",
+  "code": 0,
+  "stdout": "4242\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: Orca running."
+}

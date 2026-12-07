@@ -1,5 +1,5 @@
 // Electron main process: owns the engine and the System; the window only renders.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CLI_HELP, Engine, parseCli, type CliOptions, type Intent, type System } from '@maclab/core';
@@ -21,6 +21,12 @@ function systemFor(mode: CliOptions['mode']): System {
 
 app.setName('maclab');
 
+/** Set when the person (or the system) really quits; closing the window only hides it. */
+let quitting = false;
+app.on('before-quit', () => {
+  quitting = true;
+});
+
 app.whenReady().then(async () => {
   let opts: CliOptions;
   try {
@@ -38,7 +44,14 @@ app.whenReady().then(async () => {
 
   const engine = new Engine(systemFor(opts.mode), { mode: opts.mode, overrides: opts.overrides, speed: opts.speed, role: opts.role ?? undefined });
 
+  // Each user's maclab starts at login, in the menu bar. Only for the packaged app in real mode:
+  // a dev build (bun run gui) would register Electron itself (packaging: issue #1).
+  // Opened at login: just the menu bar icon, no window (macOS 13+ has no "open hidden" flag for login items).
+  if (app.isPackaged && opts.mode === 'real') app.setLoginItemSettings({ openAtLogin: true });
+  const startedHidden = app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
+
   const win = new BrowserWindow({
+    show: !startedHidden,
     width: 1040,
     height: 740,
     minWidth: 760,
@@ -60,6 +73,30 @@ app.whenReady().then(async () => {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+
+  // Menu bar: maclab keeps running there; closing the window just hides it.
+  const show = () => {
+    if (win.isDestroyed()) return;
+    win.show();
+    win.focus();
+  };
+  const icon = nativeImage.createFromPath(join(app.getAppPath(), 'assets', 'trayTemplate.png'));
+  icon.setTemplateImage(true);
+  const tray = new Tray(icon);
+  tray.setToolTip('maclab');
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open maclab', click: show },
+    { type: 'separator' },
+    { label: 'Quit maclab', role: 'quit' },
+  ]);
+  tray.on('click', show);
+  tray.on('right-click', () => tray.popUpContextMenu(menu));
+  app.on('activate', show);
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+  });
   if (process.env.MACLAB_DEBUG || process.env.MACLAB_SCREENSHOT) {
     win.webContents.on('console-message', (e) => console.log(`[renderer ${e.level}] ${e.message}`));
     win.webContents.on('preload-error', (_e, p, err) => console.log(`[preload] ${p}: ${err.message}`));
@@ -84,8 +121,8 @@ app.whenReady().then(async () => {
     }, Number(process.env.MACLAB_SCREENSHOT_DELAY ?? 1200));
   }
 
-  app.on('window-all-closed', () => {
+  app.on('will-quit', () => {
     engine.stop();
-    app.quit();
+    tray.destroy();
   });
 });

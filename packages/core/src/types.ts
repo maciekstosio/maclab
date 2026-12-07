@@ -60,10 +60,24 @@ export interface System {
   setPasswordProvider?(fn: ((reason: string) => Promise<string | null>) | null): void;
 }
 
-export type ScreenId = 'preset' | 'essentials' | 'tailscale' | 'remote' | 'agent' | 'runner' | 'accounts' | 'connect' | 'ready';
+export type ScreenId =
+  | 'preset'
+  | 'essentials'
+  | 'tailscale'
+  | 'remote'
+  | 'agent'
+  | 'runner'
+  | 'accounts'
+  | 'connect'
+  | 'ready'
+  | 'doctor'
+  | 'updates';
 
-/** Every screen, in order. Each role/choice walks a part of it (see flowFor). */
+/** Every wizard screen, in order. Each role/choice walks a part of it (see flowFor). */
 export const FLOW: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote', 'agent', 'runner', 'accounts', 'connect', 'ready'];
+
+/** After setup: not part of the wizard, reachable any time; maclab opens on the first once setup is done. */
+export const DASHBOARD: ScreenId[] = ['doctor', 'updates'];
 
 /** Machine-wide screens: admin's part of the setup. */
 export const MACHINE_SCREENS: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote'];
@@ -140,15 +154,18 @@ export interface Guide {
 }
 
 /**
- * auto:    maclab applies it (Set up / Apply).
+ * auto:    maclab applies it (Set up / Apply / Fix).
  * guided:  the person does it in System Settings or an app; maclab checks.
- * action:  maclab runs it when the person presses its button (logins).
+ * action:  maclab runs it when the person presses its button (logins, upgrades).
+ * info:    maclab only reports it (who is logged in, free disk space); nothing to apply.
  */
-export type StepMode = 'auto' | 'guided' | 'action';
+export type StepMode = 'auto' | 'guided' | 'action' | 'info';
 
 export interface StepDef {
   id: string;
   screen: ScreenId;
+  /** Also shown on these screens (the Doctor lists setup steps that should still hold). */
+  alsoOn?: ScreenId[];
   title: string;
   why: string;
   /** The state after maclab (or you) did it, for "Now → After" ("Never sleeps"). */
@@ -171,10 +188,13 @@ export interface StepDef {
   apply?(ctx: StepContext): Promise<void>;
   guide?: Guide;
   actionLabel?: string;
+  /** Re-check every few seconds while visible. Default: every step that isn't `auto`. Off for slow checks (brew outdated). */
+  poll?: boolean;
 }
 
 export interface StepView {
   id: string;
+  /** Its own screen (on a dashboard screen, where the step comes from). */
   screen: ScreenId;
   title: string;
   why: string;
@@ -231,6 +251,10 @@ export interface ViewState {
   flow: ScreenId[];
   /** Standard user: machine-wide screens they can look at (greyed, Unlock). Empty for admins. */
   managedScreens: ScreenId[];
+  /** The dashboard's screens (Doctor, Updates): outside the wizard, reachable any time. */
+  dashboard: ScreenId[];
+  /** The wizard was finished once (Next on Ready): maclab now opens on the Doctor. */
+  setupDone: boolean;
   choices: Choices;
   steps: StepView[];
   /** Every step on every screen (the override panel). Empty in real mode. */

@@ -1,0 +1,9 @@
+{
+  "cmd": "/opt/homebrew/bin/brew outdated --json=v2",
+  "code": 0,
+  "stdout": "{\n  \"formulae\": [],\n  \"casks\": []\n}",
+  "stderr": "==> Downloading Homebrew API data\n✘ JSON API packages.arm64_golden_gate.jws.json\nError: Permission denied @ rb_sysopen - /opt/homebrew/var/homebrew/locks/packages.arm64_golden_gate.jws.json.download.lock\n",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "Captured in a standard account: brew can't refresh its package index cache (stderr), the answer is still valid."
+}

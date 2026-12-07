@@ -1,0 +1,8 @@
+{
+  "cmd": "/bin/df -k /",
+  "code": 0,
+  "stdout": "Filesystem     1024-blocks      Used Available Capacity iused      ifree %iused  Mounted on\n/dev/disk3s1s1   482746452 470000000  12000000    98%  486811  120000000    0%   /\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: 12 GB free."
+}

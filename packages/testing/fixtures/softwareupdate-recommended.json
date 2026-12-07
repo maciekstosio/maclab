@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults read /Library/Preferences/com.apple.SoftwareUpdate RecommendedUpdates",
+  "code": 0,
+  "stdout": "(\n)\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

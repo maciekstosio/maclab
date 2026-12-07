@@ -32,8 +32,10 @@ bun test packages                                         # all tests
 bun run tui:hybrid                                        # TUI, real checks
 bun apps/tui/src/main.tsx --test --as flaky --screen essentials --print   # one frame, for agents
 bun apps/tui/src/main.tsx --test --role standard --screen essentials --print   # a standard user's view
+bun apps/tui/src/main.tsx --test --as partial --screen doctor --print   # the dashboard (doctor, updates)
 bun run gui:hybrid -- --panel                             # Electron GUI with overrides panel
-bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI, screenshots in apps/desktop/.shots
+bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI (wizard, Doctor, Updates), screenshots in apps/desktop/.shots
+bun --cwd apps/desktop scripts/tray-icon.ts               # redraw the menu bar icon (assets/trayTemplate*.png)
 MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
 bun run capture --label <name>                            # record read-only command output as fixtures
 bun run e2e                                               # real run in a throwaway Tart VM (needs tart + Local Network access)
@@ -41,7 +43,10 @@ bun run e2e -- --record                                   # same, plus a video o
 ```
 
 Real mode (`bun run tui`, `bun run gui`) only *checks* until you press Apply /
-Set up / a step button — don't press them on the dev Mac.
+Set up / Fix / Upgrade all / a step button — don't press them on the dev Mac.
+After the wizard's Finish, maclab opens on the Doctor (`setupDone` in state.json).
+TUI keys: `d` Doctor, `p` Updates, `w` back to the wizard, `a` apply / fix all.
+The GUI lives in the menu bar: closing the window hides it; quit from the icon's menu.
 
 ## Rules
 
@@ -50,6 +55,8 @@ Set up / a step button — don't press them on the dev Mac.
 - When a step's check runs a new command, add it to `isReadOnlyCommand` (only if
   it truly changes nothing), capture a fixture for it, and cover it in
   `checks.test.ts`. When a step's apply changes, update `apply.test.ts`.
+- A setup step that should keep holding goes on the Doctor with `alsoOn: ['doctor']`;
+  don't copy it. New step ids need a sensible value in every `OVERRIDE_SETS` entry.
 - Fixtures come from real Macs and must be redacted: review every captured file
   for names, emails, hostnames, IPs, tokens before committing.
 - `packages/core` must stay free of Node and DOM imports.

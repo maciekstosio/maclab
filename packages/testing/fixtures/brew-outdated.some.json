@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/brew outdated --json=v2",
+  "code": 0,
+  "stdout": "{\n  \"formulae\": [\n    {\n      \"name\": \"gh\",\n      \"installed_versions\": [\n        \"2.60.0\"\n      ],\n      \"current_version\": \"2.61.0\",\n      \"pinned\": false,\n      \"pinned_version\": null\n    },\n    {\n      \"name\": \"mise\",\n      \"installed_versions\": [\n        \"2026.11.4\"\n      ],\n      \"current_version\": \"2026.12.0\",\n      \"pinned\": false,\n      \"pinned_version\": null\n    },\n    {\n      \"name\": \"git\",\n      \"installed_versions\": [\n        \"2.51.0\"\n      ],\n      \"current_version\": \"2.52.0\",\n      \"pinned\": false,\n      \"pinned_version\": null\n    }\n  ],\n  \"casks\": [\n    {\n      \"name\": \"codex\",\n      \"installed_versions\": \"0.80.0\",\n      \"current_version\": \"0.81.0\"\n    }\n  ]\n}",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written in brew outdated --json=v2 format (casks have installed_versions as a string)."
+}

@@ -725,3 +725,38 @@ pre {
   margin: 4px 0;
   font-size: 13px;
 }
+
+/* Dashboard: Doctor and Updates, above the wizard in the sidebar. */
+.flow.dash-flow {
+  flex: 0;
+}
+.flow-group.first {
+  margin-top: 0;
+}
+.flow .dot.doctor,
+.flow .dot.updates {
+  border-radius: 2px;
+}
+.step-group {
+  padding: 6px 14px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.step-group:not(:first-child),
+.step-group + .step {
+  border-top: 1px solid var(--border);
+}
+.pill.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.step.dash .icon.missing {
+  border-color: var(--warn);
+}
+.step.dash .icon.missing::after {
+  content: '!';
+  color: var(--warn);
+}

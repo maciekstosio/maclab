@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/who",
+  "code": 0,
+  "stdout": "agent            console      Dec  7 08:02 \nadmin            ttys001      Dec  7 09:15 (100.64.0.2)\nadmin            ttys002      Dec  7 09:40 (100.64.0.2)\nagent            ttys003      Dec  7 10:01 \nagent            ttys004      Dec  7 10:05 (tmux(4242).%0)\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written in real who format: agent at the screen, admin over SSH twice, a local terminal and a tmux pane."
+}

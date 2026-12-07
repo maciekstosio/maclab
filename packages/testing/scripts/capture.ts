@@ -57,6 +57,20 @@ const COMMANDS: Record<string, [string, string[]]> = {
   'dseditgroup-agent-admin': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'admin']],
   'dseditgroup-agent-access_ssh': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'com.apple.access_ssh']],
   'dseditgroup-agent-access_screensharing': [PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'com.apple.access_screensharing']],
+  // Doctor. Session lists name people: redactSessions() renames everyone but admin/agent.
+  'stat-console': [PATHS.stat, ['-f', '%Su', '/dev/console']],
+  who: [PATHS.who, []],
+  'df-k': [PATHS.df, ['-k', '/']],
+  'softwareupdate-autoinstall': [PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'AutomaticallyInstallMacOSUpdates']],
+  'runner-executable-orca': [PATHS.defaults, ['read', '/Applications/Orca.app/Contents/Info', 'CFBundleExecutable']],
+  'runner-executable-t3code': [PATHS.defaults, ['read', '/Applications/T3 Code.app/Contents/Info', 'CFBundleExecutable']],
+  'pgrep-orca': [PATHS.pgrep, ['-x', 'Orca']],
+  'pgrep-t3code': [PATHS.pgrep, ['-x', 'T3 Code']],
+  // Updates: cached / local queries.
+  'softwareupdate-recommended': [PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'RecommendedUpdates']],
+  'softwareupdate-lastsuccessful': [PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'LastSuccessfulDate']],
+  'brew-outdated': [PATHS.brew, ['outdated', '--json=v2']],
+  'mise-outdated': [PATHS.mise, ['outdated', '--json']],
   // Read-only, but slow and asks Apple's servers: lists available updates.
   'softwareupdate-list': [PATHS.softwareupdate, ['--list']],
 };
@@ -78,6 +92,27 @@ function trimTailscale(stdout: string): string {
   }
 }
 
+/**
+ * `who` and the console user name people beyond this account (other logins, SSH clients):
+ * keep admin/agent, call anyone else user2, user3…, and hide where SSH sessions come from.
+ */
+const others = new Map<string, string>();
+function redactSessions(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => {
+      const m = /^(\S+)(.*)$/.exec(l);
+      if (!m) return l;
+      let [, user, rest] = m;
+      if (!['admin', 'agent', 'root', 'loginwindow', '_mbsetupuser'].includes(user!)) {
+        if (!others.has(user!)) others.set(user!, `user${others.size + 2}`);
+        user = others.get(user!)!.padEnd(user!.length);
+      }
+      return `${user}${rest!.replace(/\(([^)]*)\)/, (_x, h: string) => (/^(tmux|:\d)/.test(h) ? `(${h})` : '(100.64.0.2)'))}`;
+    })
+    .join('\n');
+}
+
 function trimRelease(text: string): string {
   const j = JSON.parse(text) as { tag_name: string; assets: { name: string; browser_download_url: string }[] };
   return JSON.stringify({ tag_name: j.tag_name, assets: j.assets.map((a) => ({ name: a.name, browser_download_url: a.browser_download_url })) }, null, 2);
@@ -85,12 +120,13 @@ function trimRelease(text: string): string {
 
 mkdirSync(OUT, { recursive: true });
 for (const [name, [cmd, args]] of Object.entries(COMMANDS)) {
-  const r = await sys.exec(cmd, args, { timeoutMs: 120_000 });
+  const r = await sys.exec(cmd, args, { timeoutMs: 120_000, env: cmd === PATHS.brew ? { HOMEBREW_NO_AUTO_UPDATE: '1' } : {} });
   const stdout = name === 'tailscale-status' ? trimTailscale(r.stdout) : r.stdout;
+  const sessions = name === 'who' || name === 'stat-console' ? redactSessions : (t: string) => t;
   const f: Fixture = {
     cmd: redact([cmd, ...args].join(' '), ctx),
     code: r.code,
-    stdout: redact(stdout, ctx),
+    stdout: sessions(redact(stdout, ctx)),
     stderr: redact(r.stderr, ctx),
     source: 'real',
     macos,
