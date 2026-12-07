@@ -32,15 +32,22 @@ UI can be developed, reviewed by coding agents, and tested by hand.
 
 - Apple Silicon, macOS 26+.
 - User created an **admin** account during macOS setup and runs maclab from
-  it. One user in MVP; additional accounts are milestone 2.
+  it. Recommended: maclab creates a **standard** account, `agent`, that runs
+  the AI tools; admin stays for management (see §11).
 - Internet access.
 
 ## 3. Flow
 
 ```
-1 Preset ─▶ 2 Essentials ─▶ 3 Tailscale (guided) ─▶ 4 Remote access (guided)
-        ─▶ 5 Runner ─▶ 6 Accounts ─▶ 7 How to connect ─▶ Ready
+admin:  1 Preset ─▶ 2 Essentials ─▶ 3 Tailscale ─▶ 4 Remote access ─▶ 5 Agent account
+        (skip agent account → admin continues with 6–8 itself)
+agent:  6 Runner ─▶ 7 Accounts ─▶ 8 How to connect ─▶ Ready
 ```
+
+Machine-wide things (power, firewall, FileVault, Homebrew + essentials,
+Tailscale, SSH, Screen Sharing) are set up once by admin. Per-user things
+(runner, its "open at login", Claude/Codex logins) are set up by the user who
+runs them: maclab opens at the agent's first login and continues there.
 
 Every screen: title, short "why", the items, and a footer with **Back**,
 **Skip** (when skipping is safe), and **Next** (enabled when the screen's
@@ -355,6 +362,10 @@ Layers, cheapest first (`bun test packages`):
   TS logic, so it couldn't deliver "one app, TUI + GUI". Electron can, via
   `ELECTRON_RUN_AS_NODE`, on a vanilla Mac with nothing installed.
 - **TS for logic, shell for commands**, all commands visible (see §4).
+- **admin manages, a standard `agent` user runs the AI tools** (2026-12-07).
+  Each user runs their own maclab; admin-level items are greyed out for
+  standard users, with Unlock (admin password). Agents get runtimes and tools
+  through mise (no sudo); Homebrew stays admin-only. See §11.
 
 ## 9. Milestones
 
@@ -362,11 +373,12 @@ Layers, cheapest first (`bun test packages`):
 - **MVP (in progress):** engine, hybrid/test modes, real System, TUI and GUI for all screens — done.
   Remaining: packaging + shim + install.sh (issue #1);
   verify T3 Code pairing copy; record guide GIFs.
-- **M1 — Packages:** Mobile package (Xcode via xcodes, simulators, CocoaPods,
-  watchman, fastlane, Android SDK?), plus a package picker.
-- **M2 — Accounts:** create extra (standard) users for agents. Note: Homebrew
-  is single-owner (`/opt/homebrew` belongs to whoever installed it), so a
-  second account can't `brew install` — M2 must design around that.
+- **M1 — Agent account:** wizard step that creates the standard `agent`
+  user; flow split admin / agent; runner per user (`~/Applications`); Unlock
+  for admin actions (§11.1).
+- **M2 — Dashboard:** Doctor, Updates, menu bar icon, GUI + TUI (§11.2).
+- **M3 — Packages:** built-in groups Mobile / Web / Backend / AI.
+- **M4 — Settings per account.**
 
 ## 10. Open questions
 
@@ -376,3 +388,55 @@ Layers, cheapest first (`bun test packages`):
 4. Where `install.sh` and release builds are hosted (GitHub repo name?).
 5. Exact deep link for the FileVault pane on current macOS (falls back to
    Privacy & Security if the anchor is ignored).
+
+## 11. After setup: agent account and daily use
+
+maclab keeps running after the first setup. Decided 2026-12-07.
+
+### 11.1 Accounts model
+
+- **admin** manages the Mac; **agent** (standard user, no sudo) runs the
+  runner and the AI CLIs. Created by a wizard step on the admin side
+  (recommended, skippable: "use this account instead").
+- **Machine-wide (admin):** system settings, Homebrew + its packages and casks,
+  apps in `/Applications`, Xcode + simulators, Tailscale, macOS updates.
+- **Per user:** mise runtimes and tools (no admin needed — agents install what
+  they need with mise), runner in `~/Applications` + its LaunchAgent,
+  Claude/Codex logins, git/SSH keys.
+- Agents don't `brew install`; Homebrew stays single-owner (admin). Anything
+  only Homebrew has goes through admin (or **Unlock**, below).
+- **Each user runs their own maclab** (starts at login). A standard user sees
+  admin-level items greyed out ("Managed by admin") with an **Unlock** button
+  that asks for an admin's name + password (like System Settings' lock); admin
+  work then runs as admin (Homebrew via `sudo -u <admin>`, never as root).
+- The TUI does the same: admin actions ask for the admin password.
+
+### 11.2 Dashboard (after setup)
+
+Opening maclab after setup shows a dashboard instead of the wizard (wizard
+still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
+**Accounts**. GUI and TUI.
+
+- **Doctor** (for the current user): Tailscale connected, SSH, Screen Sharing,
+  runner running, essentials installed, Claude/Codex logged in, power settings
+  still as the preset set them (updates can reset them), free disk space,
+  **who is logged in right now** (console user, other GUI sessions, SSH).
+  Each problem has a **Fix** where maclab can fix it.
+- **Updates**: pending macOS updates, outdated Homebrew packages, Xcode, mise
+  runtimes. Nothing is updated automatically; each on a button press. maclab
+  turns off automatic macOS update installs (so an unexpected restart can't
+  lock a FileVault Mac); with FileVault on, installing uses `fdesetup authrestart`.
+- **Packages**: built-in groups — **Mobile** (Xcode via xcodes, simulators,
+  CocoaPods, watchman, fastlane, Java + Android SDK), **Web** (Node/pnpm/Bun
+  via mise, colima), **Backend** (databases, colima…), **AI** (CLIs and local
+  model tools). Each item shows installed + version, or **Install**. maclab
+  never uninstalls; removing something by hand just updates its status.
+  Machine-wide items show "installed by admin" on agent's view.
+- **Settings**: per user, with admin-level ones greyed out for standard users.
+- **Menu bar**: an app icon for both users that opens maclab (no menu yet).
+
+### 11.3 Later
+
+- After-restart behaviour as a preset choice: GUI host logs in as agent
+  automatically; Secure waits for you to log in over Screen Sharing (needs
+  Tailscale up before login — to verify).
