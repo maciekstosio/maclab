@@ -24,11 +24,14 @@ development Mac.
 - Overrides: `--as fresh|partial|done|flaky`, `--override tool.gh=fail-once`
   (`done|missing|fail|fail-once`), or the Overrides panel (`--panel`, GUI
   "Show overrides", TUI `o`).
+- Roles: `--role admin|standard` (test mode defaults to admin; hybrid/real read
+  `id -Gn`). Simulated Unlock and passwords: anything works, `wrong` fails.
 
 ```sh
 bun test packages                                         # all tests
 bun run tui:hybrid                                        # TUI, real checks
 bun apps/tui/src/main.tsx --test --as flaky --screen essentials --print   # one frame, for agents
+bun apps/tui/src/main.tsx --test --role standard --screen essentials --print   # a standard user's view
 bun run gui:hybrid -- --panel                             # Electron GUI with overrides panel
 bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI, screenshots in apps/desktop/.shots
 MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
@@ -50,4 +53,7 @@ Set up / a step button — don't press them on the dev Mac.
 - Fixtures come from real Macs and must be redacted: review every captured file
   for names, emails, hostnames, IPs, tokens before committing.
 - `packages/core` must stay free of Node and DOM imports.
+- Never put a password on a command line (it shows in `ps`): pass it on stdin
+  or as `execAsAdmin(…, { secrets })`, and show `<password>` in `commands()`.
+  Homebrew never runs as root (`sudo -u <owner of /opt/homebrew>`).
 - Run `bun test packages` and `bun run typecheck` before committing.
