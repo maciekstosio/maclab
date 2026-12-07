@@ -47,6 +47,7 @@ export const guidedSteps: StepDef[] = [
   {
     id: 'tailscale.connected',
     screen: 'tailscale',
+    alsoOn: ['doctor'],
     title: 'Connect Tailscale',
     goal: 'Connected to your tailnet',
     why: 'Tailscale gives this Mac a private address reachable from your phone anywhere, without opening ports on your router.',
@@ -77,6 +78,7 @@ export const guidedSteps: StepDef[] = [
   {
     id: 'remote.ssh',
     screen: 'remote',
+    alsoOn: ['doctor'],
     title: 'Remote Login (SSH)',
     goal: 'Remote Login on',
     why: 'Terminal access for maintenance, from your laptop or phone over Tailscale.',
@@ -94,6 +96,7 @@ export const guidedSteps: StepDef[] = [
   {
     id: 'remote.screensharing',
     screen: 'remote',
+    alsoOn: ['doctor'],
     title: 'Screen Sharing',
     goal: 'Screen Sharing on',
     why: 'See and control the desktop with the Screen Sharing app, for anything that needs the GUI.',

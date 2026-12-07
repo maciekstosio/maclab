@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/who",
+  "code": 0,
+  "stdout": "user2            console      Dec  1 23:59 \nuser2            ttys000      Dec  2 00:37 \nuser2            ttys001      Dec  2 01:04 \nadmin            ttys002      Dec  5 06:36 \nadmin            ttys003      Dec  7 12:24 \nadmin            console      Dec  3 23:45 \n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

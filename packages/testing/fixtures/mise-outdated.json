@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/mise outdated --json",
+  "code": 0,
+  "stdout": "{\n  \"node\": {\n    \"name\": \"REDACTED\",\n    \"requested\": \"lts\",\n    \"current\": \"26.13.1\",\n    \"bump\": null,\n    \"latest\": \"26.14.0\",\n    \"source\": {\n      \"type\": \"mise.toml\",\n      \"path\": \"/Users/admin/.config/mise/config.toml\"\n    }\n  },\n  \"pnpm\": {\n    \"name\": \"REDACTED\",\n    \"requested\": \"latest\",\n    \"current\": \"12.25.1\",\n    \"bump\": null,\n    \"latest\": \"12.26.0\",\n    \"release_url\": \"https://github.com/pnpm/pnpm/releases/tag/v12.26.0\",\n    \"source\": {\n      \"type\": \"mise.toml\",\n      \"path\": \"/Users/admin/.config/mise/config.toml\"\n    }\n  }\n}",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

@@ -60,10 +60,24 @@ export interface System {
   setPasswordProvider?(fn: ((reason: string) => Promise<string | null>) | null): void;
 }
 
-export type ScreenId = 'preset' | 'essentials' | 'tailscale' | 'remote' | 'agent' | 'runner' | 'accounts' | 'connect' | 'ready';
+export type ScreenId =
+  | 'preset'
+  | 'essentials'
+  | 'tailscale'
+  | 'remote'
+  | 'agent'
+  | 'runner'
+  | 'accounts'
+  | 'connect'
+  | 'ready'
+  | 'doctor'
+  | 'updates';
 
-/** Every screen, in order. Each role/choice walks a part of it (see flowFor). */
+/** Every wizard screen, in order. Each role/choice walks a part of it (see flowFor). */
 export const FLOW: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote', 'agent', 'runner', 'accounts', 'connect', 'ready'];
+
+/** After setup: not part of the wizard, reachable any time; maclab opens on the first once setup is done. */
+export const DASHBOARD: ScreenId[] = ['doctor', 'updates'];
 
 /** Machine-wide screens: admin's part of the setup. */
 export const MACHINE_SCREENS: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote'];
@@ -72,6 +86,8 @@ export type PresetId = 'gui-host' | 'secure';
 export type RunnerId = 'orca' | 't3code';
 /** create: a standard `agent` account runs the AI tools. self: this account does everything. */
 export type AgentChoice = 'create' | 'self';
+/** Who logs in automatically after a restart (GUI host): the agent account, or the admin running setup. */
+export type LoginAs = 'agent' | 'me';
 /** admin: in the admin group (manages the Mac). standard: everyone else. */
 export type Role = 'admin' | 'standard';
 export const ROLES: Role[] = ['admin', 'standard'];
@@ -113,6 +129,10 @@ export interface Choices {
   preset: PresetId | null;
   runner: RunnerId | null;
   agent: AgentChoice | null;
+  /** null: agent if one is created, else this account. */
+  loginAs?: LoginAs | null;
+  /** The agent account's name. null: "agent". */
+  agentName?: string | null;
 }
 
 export interface StepContext {
@@ -140,15 +160,18 @@ export interface Guide {
 }
 
 /**
- * auto:    maclab applies it (Set up / Apply).
+ * auto:    maclab applies it (Set up / Apply / Fix).
  * guided:  the person does it in System Settings or an app; maclab checks.
- * action:  maclab runs it when the person presses its button (logins).
+ * action:  maclab runs it when the person presses its button (logins, upgrades).
+ * info:    maclab only reports it (who is logged in, free disk space); nothing to apply.
  */
-export type StepMode = 'auto' | 'guided' | 'action';
+export type StepMode = 'auto' | 'guided' | 'action' | 'info';
 
 export interface StepDef {
   id: string;
   screen: ScreenId;
+  /** Also shown on these screens (the Doctor lists setup steps that should still hold); may depend on the choices. */
+  alsoOn?: ScreenId[] | ((choices: Choices) => ScreenId[]);
   title: string;
   why: string;
   /** The state after maclab (or you) did it, for "Now → After" ("Never sleeps"). */
@@ -166,15 +189,28 @@ export interface StepDef {
   /** Installs with Homebrew, which only its owner (an admin) may run. */
   brew?: boolean;
   /** Its apply first asks for a new password for this account (simulated as such). */
-  newPasswordFor?: string;
+  newPasswordFor?: (choices: Choices) => string;
   check(ctx: StepContext): Promise<CheckResult>;
   apply?(ctx: StepContext): Promise<void>;
   guide?: Guide;
   actionLabel?: string;
+  /** Re-check every few seconds while visible. Default: every step that isn't `auto`. Off for slow checks (brew outdated). */
+  poll?: boolean;
+  /** A choice shown in the step's row (which account logs in automatically). null: none here. */
+  choice?(choices: Choices, sys: System, role: Role): StepChoice | null;
+  /** The choices after picking `value` from `choice`. */
+  choose?(choices: Choices, value: string): Partial<Choices>;
+}
+
+export interface StepChoice {
+  label: string;
+  options: { id: string; label: string }[];
+  value: string;
 }
 
 export interface StepView {
   id: string;
+  /** Its own screen (on a dashboard screen, where the step comes from). */
   screen: ScreenId;
   title: string;
   why: string;
@@ -192,6 +228,7 @@ export interface StepView {
   log: string[];
   guide?: Guide;
   actionLabel?: string;
+  choice: StepChoice | null;
 }
 
 /**
@@ -231,6 +268,10 @@ export interface ViewState {
   flow: ScreenId[];
   /** Standard user: machine-wide screens they can look at (greyed, Unlock). Empty for admins. */
   managedScreens: ScreenId[];
+  /** The dashboard's screens (Doctor, Updates): outside the wizard, reachable any time. */
+  dashboard: ScreenId[];
+  /** The wizard was finished once (Next on Ready): maclab now opens on the Doctor. */
+  setupDone: boolean;
   choices: Choices;
   steps: StepView[];
   /** Every step on every screen (the override panel). Empty in real mode. */
@@ -250,7 +291,11 @@ export type Intent =
   | { type: 'choosePreset'; preset: PresetId }
   | { type: 'chooseRunner'; runner: RunnerId }
   | { type: 'chooseAgent'; agent: AgentChoice }
+  /** Names the agent account (see accountNameError). */
+  | { type: 'nameAgent'; name: string }
   | { type: 'unlock' }
+  /** Picks an option of a step's `choice`. */
+  | { type: 'choose'; id: string; value: string }
   | { type: 'applyAll' }
   | { type: 'runStep'; id: string }
   | { type: 'retry'; id: string }

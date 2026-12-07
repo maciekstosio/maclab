@@ -3,6 +3,8 @@ import { accountSteps, runnerSteps } from './steps/runner';
 import { essentialSteps } from './steps/essentials';
 import { guidedSteps, tailscaleStatus } from './steps/guided';
 import { presetSteps } from './steps/preset';
+import { doctorSteps } from './steps/doctor';
+import { updateSteps } from './steps/updates';
 import type {
   CheckResult,
   Choices,
@@ -21,9 +23,23 @@ import type {
   System,
   ViewState,
 } from './types';
-import { FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES } from './types';
+import { DASHBOARD, FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES } from './types';
+import { AGENT_ACCOUNT, accountNameError } from './util';
 
-export const ALL_STEPS: StepDef[] = [...presetSteps, ...essentialSteps, ...guidedSteps, ...agentSteps, ...runnerSteps, ...accountSteps];
+export const ALL_STEPS: StepDef[] = [
+  ...presetSteps,
+  ...essentialSteps,
+  ...guidedSteps,
+  ...agentSteps,
+  ...runnerSteps,
+  ...accountSteps,
+  ...doctorSteps,
+  ...updateSteps,
+];
+
+/** Shown on this screen: its own, or also shown there (`alsoOn`). */
+export const onScreen = (s: StepDef, screen: ScreenId, choices: Choices) =>
+  s.screen === screen || !!(typeof s.alsoOn === 'function' ? s.alsoOn(choices) : s.alsoOn)?.includes(screen);
 
 /**
  * The wizard for a role and its choices:
@@ -37,41 +53,67 @@ export function flowFor(role: Role, choices: Pick<Choices, 'agent'>): ScreenId[]
   return FLOW;
 }
 
+/** Steps after the ones they depend on (the Doctor mixes screens: "runner is running" is listed before the runner). Otherwise in order. */
+export function dependencyOrder(steps: StepDef[]): StepDef[] {
+  const out: StepDef[] = [];
+  const visit = (s: StepDef, seen: Set<string>) => {
+    if (out.includes(s) || seen.has(s.id)) return;
+    seen.add(s.id);
+    for (const d of s.dependsOn ?? []) {
+      const dep = steps.find((x) => x.id === d);
+      if (dep) visit(dep, seen);
+    }
+    out.push(s);
+  };
+  for (const s of steps) visit(s, new Set());
+  return out;
+}
+
 /** Needs administrator rights: admin batches, password installs and Homebrew. */
 export const needsAdmin = (s: StepDef) => !!s.admin || !!s.password || !!s.brew;
 
-const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null };
+const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null, loginAs: null, agentName: null };
+
+/** Who is logged in is informational: it always reads as fine, so every set has it done. */
+const ALWAYS_DONE = ['doctor.sessions'];
+const withInfo = (o: Record<string, Override>) => ({ ...o, ...Object.fromEntries(ALWAYS_DONE.filter((id) => id in o).map((id) => [id, 'done' as Override])) });
 
 /** Named override sets: `--as <name>`. */
 export const OVERRIDE_SETS: Record<string, { description: string; overrides: (ids: string[]) => Record<string, Override> }> = {
   fresh: {
     description: 'Every step reads as not done.',
-    overrides: (ids) => Object.fromEntries(ids.map((id) => [id, 'missing' as Override])),
+    overrides: (ids) => withInfo(Object.fromEntries(ids.map((id) => [id, 'missing' as Override]))),
   },
   done: {
     description: 'Every step reads as done (a re-run).',
     overrides: (ids) => Object.fromEntries(ids.map((id) => [id, 'done' as Override])),
   },
   partial: {
-    description: 'Preset applied; Command Line Tools, Homebrew and gh installed; the rest not done.',
+    description: 'Preset applied; Command Line Tools, Homebrew and gh installed; plenty of disk, macOS up to date; the rest not done.',
     overrides: (ids) =>
-      Object.fromEntries(
-        ids.map((id) => [id, (id.startsWith('preset.') || ['tool.clt', 'tool.homebrew', 'tool.gh'].includes(id) ? 'done' : 'missing') as Override]),
+      withInfo(
+        Object.fromEntries(
+          ids.map((id) => [
+            id,
+            (id.startsWith('preset.') || ['tool.clt', 'tool.homebrew', 'tool.gh', 'doctor.disk'].includes(id) ? 'done' : 'missing') as Override,
+          ]),
+        ),
       ),
   },
   flaky: {
-    description: 'Everything not done; Homebrew fails once, Codex and the runner always fail.',
+    description: 'Everything not done; Homebrew and its upgrade fail once, Codex and the runner always fail.',
     overrides: (ids) => ({
-      ...Object.fromEntries(ids.map((id) => [id, 'missing' as Override])),
+      ...withInfo(Object.fromEntries(ids.map((id) => [id, 'missing' as Override]))),
       'tool.homebrew': 'fail-once',
       'tool.codex': 'fail',
       'runner.app': 'fail',
+      'update.brew': 'fail-once',
     }),
   },
 };
 
-/** 2: choices.agent. Version 1 files still load (agent: not chosen). */
-const STATE_VERSION = 2;
+/** 3: setupDone. 2: choices.agent. Versions 1–2 still load (agent not chosen, setup not done). */
+const STATE_VERSION = 3;
 const LOG_LIMIT = 200;
 
 /** 2026-12-07_10-47-28 (UTC): sortable, safe in paths. */
@@ -83,6 +125,7 @@ interface Saved {
   version: number;
   screen: ScreenId;
   choices: Choices;
+  setupDone?: boolean;
 }
 
 export interface EngineOptions {
@@ -102,6 +145,8 @@ export class Engine {
   readonly mode: Mode;
   private screen: ScreenId = 'preset';
   private choices: Choices = { ...EMPTY_CHOICES };
+  /** The wizard was finished once: open on the Doctor. */
+  private setupDone = false;
   private role: Role = 'admin';
   private readonly roleOption: Role | undefined;
   /** Standard user: the administrator whose name + password unlocked admin work. */
@@ -155,9 +200,11 @@ export class Engine {
     if (saved) {
       this.screen = saved.screen;
       this.choices = { ...EMPTY_CHOICES, ...saved.choices };
+      this.setupDone = !!saved.setupDone;
     }
-    // Resume inside this user's wizard; anything else starts at its first screen.
-    if (!saved || !this.flow.includes(this.screen)) this.screen = this.flow[0]!;
+    // After setup: the Doctor. Before: resume inside this user's wizard, or start at its first screen.
+    if (this.setupDone) this.screen = DASHBOARD[0]!;
+    else if (!saved || !this.flow.includes(this.screen)) this.screen = this.flow[0]!;
     if (this.simulated) await this.checkAll();
     await this.enter(this.screen);
   }
@@ -185,7 +232,7 @@ export class Engine {
   }
 
   private reachable(screen: ScreenId): boolean {
-    return this.flow.includes(screen) || this.managedScreens.includes(screen);
+    return this.flow.includes(screen) || this.managedScreens.includes(screen) || DASHBOARD.includes(screen);
   }
 
   /** A standard user who hasn't unlocked can't run this step. */
@@ -196,6 +243,7 @@ export class Engine {
   view(): ViewState {
     const steps = this.screenSteps(this.screen).map((s) => this.stepView(s));
     const inFlow = this.flow.includes(this.screen);
+    const dashboard = DASHBOARD.includes(this.screen);
     // Greyed steps don't hold a standard user up; outside the wizard nothing does.
     const allDone = !inFlow || steps.every((s) => s.status.kind === 'done' || s.managed);
     const needsChoice =
@@ -209,11 +257,14 @@ export class Engine {
       screen: this.screen,
       flow: this.flow,
       managedScreens: this.managedScreens,
+      dashboard: DASHBOARD,
+      setupDone: this.setupDone,
       choices: { ...this.choices },
       steps,
       allSteps: this.simulated ? this.steps.filter((s) => s.appliesTo?.(this.choices) ?? true).map((s) => this.stepView(s)) : [],
       busy: this.busy,
-      canNext: !this.busy && !needsChoice && allDone && this.screen !== 'ready',
+      // Next on Ready finishes setup (and opens the Doctor). The dashboard has no Next or Skip.
+      canNext: !this.busy && !needsChoice && allDone && !dashboard,
       canSkip: !this.busy && !needsChoice && !allDone && this.screen !== 'ready' && inFlow,
       prompt: this.prompt,
       connect: { ...this.connect },
@@ -245,6 +296,30 @@ export class Engine {
         this.emit(); // the flow changed, even if this screen has no steps to check
         await this.checkScreen();
         return;
+      case 'nameAgent': {
+        if (this.busy || this.role !== 'admin') return;
+        const name = intent.name.trim();
+        const error = accountNameError(name, this.sys.user);
+        if (error) {
+          this.message = error;
+          this.emit();
+          return;
+        }
+        this.choices.agentName = name === AGENT_ACCOUNT ? null : name;
+        await this.save();
+        await this.checkScreen();
+        return;
+      }
+      case 'choose': {
+        if (this.busy) return;
+        const step = this.steps.find((s) => s.id === intent.id);
+        const c = step?.choice?.(this.choices, this.sys, this.role);
+        if (!step?.choose || !c?.options.some((o) => o.id === intent.value)) return;
+        Object.assign(this.choices, step.choose(this.choices, intent.value));
+        await this.save();
+        await this.checkScreen();
+        return;
+      }
       case 'unlock':
         return this.guard(() => this.unlock());
       case 'applyAll':
@@ -290,11 +365,28 @@ export class Engine {
 
   // ── screens ───────────────────────────────────────────────────
 
+  /**
+   * The steps a screen shows: its own, then those also shown there whose own screen
+   * this user has (admin + agent account: no runner or logins on admin's Doctor).
+   */
   screenSteps(screen: ScreenId): StepDef[] {
-    return this.steps.filter((s) => s.screen === screen && (s.appliesTo?.(this.choices) ?? true));
+    const applies = (s: StepDef) => s.appliesTo?.(this.choices) ?? true;
+    const own = this.steps.filter((s) => s.screen === screen && applies(s));
+    const also = this.steps.filter((s) => s.screen !== screen && onScreen(s, screen, this.choices) && applies(s) && this.reachable(s.screen));
+    return [...own, ...also];
+  }
+
+  /** Re-checked while visible: guided and action steps (people finish them elsewhere), unless slow. */
+  private polled(s: StepDef): boolean {
+    return s.poll ?? s.mode !== 'auto';
   }
 
   private async move(delta: number): Promise<void> {
+    if (this.screen === 'ready' && delta > 0) {
+      // Finishing the wizard: from now on maclab opens on the Doctor.
+      this.setupDone = true;
+      return this.enter(DASHBOARD[0]!);
+    }
     const flow = this.flow;
     const at = flow.indexOf(this.screen);
     // From a machine-wide screen outside a standard user's wizard, both ways lead back into it.
@@ -321,7 +413,7 @@ export class Engine {
 
   private startPolling(): void {
     const token = ++this.pollToken;
-    const polled = this.screenSteps(this.screen).some((s) => s.mode !== 'auto');
+    const polled = this.screenSteps(this.screen).some((s) => this.polled(s));
     if (!polled || this.pollMs <= 0) return;
     const loop = async () => {
       while (!this.stopped && token === this.pollToken) {
@@ -336,7 +428,7 @@ export class Engine {
   // ── checks ────────────────────────────────────────────────────
 
   async checkScreen(opts: { quiet?: boolean; onlyPolled?: boolean } = {}): Promise<void> {
-    const steps = this.screenSteps(this.screen).filter((s) => !opts.onlyPolled || s.mode !== 'auto');
+    const steps = this.screenSteps(this.screen).filter((s) => !opts.onlyPolled || this.polled(s));
     await Promise.all(steps.map((s) => this.check(s, opts.quiet)));
   }
 
@@ -410,7 +502,7 @@ export class Engine {
   private async applyAll(): Promise<void> {
     await this.guard(async () => {
       const steps = this.screenSteps(this.screen).filter((s) => s.mode === 'auto' && !this.managed(s));
-      const todo = steps.filter((s) => this.status.get(s.id)?.kind !== 'done');
+      const todo = dependencyOrder(steps.filter((s) => this.status.get(s.id)?.kind !== 'done'));
       for (const s of todo) this.set(s.id, { kind: 'queued' });
 
       // One password prompt for every admin step on the screen.
@@ -427,7 +519,7 @@ export class Engine {
       this.set(s.id, { kind: 'running', phase: 'applying' });
       this.log(s.id, ...(s.commands?.(this.choices, this.sys, this.role) ?? []).map((l) => `# ${l}`));
     }
-    const reason = 'change power and firewall settings';
+    const reason = steps.every((s) => s.screen === 'preset') ? 'change power and firewall settings' : 'change system settings';
     let result;
     if (this.simulated) {
       result = this.unlockedAs ? { code: 0, stderr: '' } : await this.simulatedPassword(reason);
@@ -506,14 +598,14 @@ export class Engine {
     const log = (l: string) => this.log(step.id, l);
     for (const c of step.commands?.(this.choices, this.sys, this.role) ?? []) log(`[simulated] $ ${c}`);
     if (step.newPasswordFor) {
-      const pw = await this.askNewPassword(step.newPasswordFor);
+      const pw = await this.askNewPassword(step.newPasswordFor(this.choices));
       if (pw === null) throw new Error('Cancelled at the password prompt');
     }
     if (step.password && !this.unlockedAs) {
       const r = await this.simulatedPassword(`install ${step.title}`);
       if (r.code !== 0) throw new Error(/cancel/i.test(r.stderr) ? 'Cancelled at the password prompt' : r.stderr);
     }
-    if (step.mode === 'action') {
+    if (step.mode === 'action' && step.screen === 'accounts') {
       this.set(step.id, { kind: 'running', phase: 'waiting' });
       log('[simulated] waiting for you to finish in the browser');
       await this.pause(2500);
@@ -666,6 +758,7 @@ export class Engine {
       log: this.logs.get(s.id) ?? [],
       guide: s.guide,
       actionLabel: s.actionLabel,
+      choice: s.choice?.(this.choices, this.sys, this.role) ?? null,
     };
   }
 
@@ -723,15 +816,15 @@ export class Engine {
       const text = await this.sys.readFile(this.statePath);
       if (!text) return null;
       const s = JSON.parse(text) as Saved;
-      if ((s.version !== 1 && s.version !== STATE_VERSION) || !FLOW.includes(s.screen)) return null;
-      return { ...s, choices: { ...EMPTY_CHOICES, ...s.choices } };
+      if (![1, 2, STATE_VERSION].includes(s.version) || (!FLOW.includes(s.screen) && !DASHBOARD.includes(s.screen))) return null;
+      return { ...s, choices: { ...EMPTY_CHOICES, ...s.choices }, setupDone: s.version === STATE_VERSION && s.setupDone === true };
     } catch {
       return null;
     }
   }
 
   private async save(): Promise<void> {
-    const s: Saved = { version: STATE_VERSION, screen: this.screen, choices: this.choices };
+    const s: Saved = { version: STATE_VERSION, screen: this.screen, choices: this.choices, setupDone: this.setupDone };
     try {
       await this.sys.writeFile(this.statePath, JSON.stringify(s, null, 2));
     } catch {

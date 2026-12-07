@@ -1,9 +1,11 @@
 import { Box, Text, useApp, useInput } from 'ink';
 import { useEffect, useState } from 'react';
 import {
-  AGENT_ACCOUNT,
+  accountNameError,
+  agentName,
   AGENT_CHOICES,
   CONNECT_GUIDE,
+  DOCTOR_GROUPS,
   PRESETS,
   RUNNERS,
   SCREEN_TITLES,
@@ -41,14 +43,14 @@ function bar(f: number, width = 20): string {
   return '█'.repeat(n) + '░'.repeat(width - n);
 }
 
-function StatusIcon({ s, spin }: { s: StepStatus; spin: string }) {
+function StatusIcon({ s, spin, dashboard }: { s: StepStatus; spin: string; dashboard?: boolean }) {
   switch (s.kind) {
     case 'done':
       return s.unavailable ? <Text dimColor>–</Text> : <Text color="green">✔</Text>;
     case 'failed':
       return <Text color="red">✘</Text>;
     case 'missing':
-      return <Text>○</Text>;
+      return dashboard ? <Text color="yellow">!</Text> : <Text>○</Text>;
     case 'queued':
       return <Text dimColor>·</Text>;
     case 'running':
@@ -66,6 +68,7 @@ function StepState({ s }: { s: StepView }) {
   if (st.kind === 'done') return <Text dimColor>{st.detail}</Text>;
   if (st.kind === 'failed') return <Text color="red">{st.reason}</Text>;
   if (st.kind !== 'missing') return <Text>{statusText(st)}</Text>;
+  if (!s.goal && st.detail) return <Text>{st.detail}</Text>;
   return (
     <Text>
       {st.detail && <Text dimColor>now: {st.detail} → </Text>}
@@ -95,13 +98,24 @@ function statusText(s: StepStatus): string {
   }
 }
 
-function primaryAction(step: StepView): string | null {
+function primaryAction(step: StepView, dashboard: boolean): string | null {
   if (step.managed && step.status.kind !== 'done') return 'unlock';
   if (step.status.kind === 'failed') return 'retry';
   if (step.status.kind === 'done') return step.mode === 'guided' && step.guide ? step.guide.openLabel ?? 'open' : null;
+  if (step.mode === 'info') return null;
   if (step.mode === 'guided') return step.guide?.openLabel ?? 'open';
   if (step.mode === 'action') return step.actionLabel ?? 'run';
-  return 'set up';
+  return dashboard ? 'fix' : 'set up';
+}
+
+/** Doctor: "All good" / "2 need attention · 1 managed by admin". Updates: "Everything up to date" / "2 have updates". */
+function dashboardSummary(v: ViewState): string {
+  const open = v.steps.filter((s) => s.status.kind === 'missing' || s.status.kind === 'failed');
+  const managed = open.filter((s) => s.managed).length;
+  const mine = open.length - managed;
+  if (!open.length) return v.screen === 'updates' ? 'Everything up to date' : 'All good';
+  const what = v.screen === 'updates' ? `${mine} ${mine === 1 ? 'has' : 'have'} updates` : `${mine} need${mine === 1 ? 's' : ''} attention`;
+  return [mine ? what : null, managed ? `${managed} managed by admin` : null].filter(Boolean).join(' · ');
 }
 
 function Choice<T extends string>(props: {
@@ -139,9 +153,12 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
   const [field, setField] = useState(0);
   const [panel, setPanel] = useState(initialPanel);
   const [psel, setPsel] = useState(0);
+  /** The agent account's name being typed (e on the agent screen); null: not editing. */
+  const [nameEdit, setNameEdit] = useState<string | null>(null);
   const anyRunning = v.steps.some((s) => s.status.kind === 'running' || s.status.kind === 'checking');
   const spin = useSpinner(anyRunning && interactive);
   const selected = v.steps[Math.min(sel, v.steps.length - 1)];
+  const dashboard = v.dashboard.includes(v.screen);
   const dispatch = (i: Parameters<Engine['dispatch']>[0]) => void engine.dispatch(i);
 
   useEffect(() => {
@@ -190,6 +207,22 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
         else if (input && !key.ctrl && !key.meta) setters[editing]((p) => p + input);
         return;
       }
+      if (nameEdit !== null) {
+        if (key.return) {
+          const name = nameEdit.trim();
+          if (!accountNameError(name, v.user)) {
+            dispatch({ type: 'nameAgent', name });
+            setNameEdit(null);
+          }
+        } else if (key.escape) setNameEdit(null);
+        else if (key.backspace || key.delete) setNameEdit((n) => (n ?? '').slice(0, -1));
+        else if (input && !key.ctrl && !key.meta) setNameEdit((n) => (n ?? '') + input.toLowerCase());
+        return;
+      }
+      if (input === 'e' && v.screen === 'agent' && v.role === 'admin' && v.choices.agent === 'create' && !v.busy) {
+        setNameEdit(agentName(v.choices));
+        return;
+      }
       if (input === 'q' || (key.ctrl && input === 'c')) {
         engine.stop();
         exit();
@@ -231,7 +264,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       if (key.upArrow) setSel((s) => Math.max(0, s - 1));
       else if (key.downArrow) setSel((s) => Math.min(v.steps.length - 1, s + 1));
       else if (key.return && selected) {
-        const a = primaryAction(selected);
+        const a = primaryAction(selected, dashboard);
         if (a === 'unlock') dispatch({ type: 'unlock' });
         else if (a === 'retry') dispatch({ type: 'retry', id: selected.id });
         else if (selected.mode === 'guided') dispatch({ type: 'open', id: selected.id });
@@ -239,11 +272,20 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       } else if (input === 'a') dispatch({ type: 'applyAll' });
       else if (input === 'r') dispatch({ type: 'refresh' });
       else if (input === 'c') setShowCmds((s) => !s);
+      else if (input === 't' && selected?.choice && !selected.managed) {
+        // Switch to the next option of the selected row's choice (who logs in after a restart).
+        const c = selected.choice;
+        const i = c.options.findIndex((o) => o.id === c.value);
+        dispatch({ type: 'choose', id: selected.id, value: c.options[(i + 1) % c.options.length]!.id });
+      }
       else if (input === 'n') dispatch({ type: 'next' });
       else if (input === 's') dispatch({ type: 'skip' });
       else if (input === 'b') dispatch({ type: 'back' });
       else if (input === 'l' && v.logDir) dispatch({ type: 'openLogs' });
       else if (input === 'u' && managedHere) dispatch({ type: 'unlock' });
+      else if (input === 'd') dispatch({ type: 'goto', screen: 'doctor' });
+      else if (input === 'p') dispatch({ type: 'goto', screen: 'updates' });
+      else if (input === 'w' && !v.flow.includes(v.screen)) dispatch({ type: 'goto', screen: v.flow[0]! });
       else if (input === 'm' && v.managedScreens.length) {
         // Standard user: step through the machine-wide screens, then back into the wizard.
         const i = v.managedScreens.indexOf(v.screen);
@@ -258,7 +300,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
   const stepsVisible =
     (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner) && (v.screen !== 'agent' || v.choices.agent === 'create');
   const hasAuto = stepsVisible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed);
-  const applyLabel = v.screen === 'preset' ? 'apply' : v.screen === 'runner' ? 'get it' : v.screen === 'agent' ? 'create account' : 'set up all';
+  const applyLabel =
+    v.screen === 'preset' ? 'apply' : v.screen === 'runner' ? 'get it' : v.screen === 'agent' ? 'create account' : v.screen === 'doctor' ? 'fix all' : 'set up all';
   const agentHandoff = v.role === 'admin' && v.choices.agent === 'create';
 
   return (
@@ -266,7 +309,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       <Box justifyContent="space-between">
         <Text>
           <Text bold color="cyan">maclab</Text>
-          <Text dimColor>  {idx < 0 ? 'managed by admin' : `${idx + 1}/${v.flow.length}`} </Text>
+          <Text dimColor>  {dashboard ? 'dashboard' : idx < 0 ? 'managed by admin' : `${idx + 1}/${v.flow.length}`} </Text>
           <Text bold>{SCREEN_TITLES[v.screen]}</Text>
         </Text>
         {v.mode !== 'real' && (
@@ -277,7 +320,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
         )}
       </Box>
       <Text dimColor>
-        {v.flow.map((s, i) => (i < idx ? '●' : i === idx ? '◉' : '○')).join(' ')}
+        {dashboard ? `◉ ${dashboardSummary(v)}` : v.flow.map((s, i) => (i < idx ? '●' : i === idx ? '◉' : '○')).join(' ')}
         {v.role === 'standard' ? `  · standard account${v.unlockedAs ? ` · unlocked as ${v.unlockedAs}` : ''}` : ''}
       </Text>
       <Box marginTop={1}>
@@ -303,6 +346,26 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           <Text>{agentOpts[choice % agentOpts.length]!.info}</Text>
         </Box>
       )}
+      {v.screen === 'agent' && v.role === 'admin' && v.choices.agent === 'create' && (
+        <Box flexDirection="column">
+          {nameEdit === null ? (
+            <Text>
+              Account name: <Text bold>{agentName(v.choices)}</Text>
+              <Text dimColor>  (e: change)</Text>
+            </Text>
+          ) : (
+            <>
+              <Text>
+                Account name: <Text inverse>{nameEdit || ' '}</Text>
+                <Text dimColor>  enter: use · esc: cancel</Text>
+              </Text>
+              {accountNameError(nameEdit.trim(), v.user) && nameEdit.trim() !== agentName(v.choices) ? (
+                <Text color="red">{accountNameError(nameEdit.trim(), v.user)}</Text>
+              ) : null}
+            </>
+          )}
+        </Box>
+      )}
       {managedHere && stepsVisible && (
         <Text color="yellow">🔒 Greyed items change the whole Mac, so an administrator manages them. u: unlock</Text>
       )}
@@ -310,12 +373,38 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       {v.steps.length > 0 && stepsVisible && (
         <Box flexDirection="column" marginTop={1}>
           {v.steps.map((s, i) => (
-            <Box key={s.id}>
-              <Text color={i === sel ? 'cyan' : undefined}>{i === sel ? '❯ ' : '  '}</Text>
-              <StatusIcon s={s.status} spin={spin} />
-              <Text dimColor={s.status.kind === 'done' || s.managed}> {s.title.padEnd(28)}</Text>
-              {s.managed && s.status.kind !== 'done' ? <Text dimColor>managed by admin</Text> : <StepState s={s} />}
-              {s.mode === 'guided' && s.status.kind !== 'done' && <Text color="yellow"> (your turn)</Text>}
+            <Box key={s.id} flexDirection="column">
+              {v.screen === 'doctor' && (i === 0 || DOCTOR_GROUPS[s.screen] !== DOCTOR_GROUPS[v.steps[i - 1]!.screen]) ? (
+                <Text dimColor bold>
+                  {'  '}
+                  {DOCTOR_GROUPS[s.screen]}
+                </Text>
+              ) : null}
+              <Box>
+                <Box flexShrink={0}>
+                  <Text color={i === sel ? 'cyan' : undefined}>{i === sel ? '❯ ' : '  '}</Text>
+                  <StatusIcon s={s.status} spin={spin} dashboard={dashboard} />
+                  <Text dimColor={s.status.kind === 'done' || s.managed}> {s.title.padEnd(28)} </Text>
+                </Box>
+                <Box flexShrink={1}>
+                  {s.managed && s.status.kind !== 'done' ? <Text dimColor>managed by admin</Text> : <StepState s={s} />}
+                  {s.mode === 'guided' && s.status.kind !== 'done' && !dashboard && <Text color="yellow"> (your turn)</Text>}
+                </Box>
+              </Box>
+              {s.choice && !s.managed && (
+                <Text>
+                  {'      '}
+                  <Text dimColor>{s.choice.label}: </Text>
+                  {s.choice.options.map((o) => (
+                    <Text key={o.id} color={o.id === s.choice!.value ? 'cyan' : undefined} dimColor={o.id !== s.choice!.value}>
+                      {o.id === s.choice!.value ? '● ' : '○ '}
+                      {o.label}
+                      {'  '}
+                    </Text>
+                  ))}
+                  {i === sel ? <Text dimColor>t: switch</Text> : null}
+                </Text>
+              )}
             </Box>
           ))}
         </Box>
@@ -353,14 +442,14 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           <Box marginTop={1} flexDirection="column">
             <Text color="green">✔ This Mac's part is done.</Text>
             <Text>
-              Now log in as <Text bold>{AGENT_ACCOUNT}</Text> (on this Mac or over Screen Sharing) and open maclab there to finish: the runner,
+              Now log in as <Text bold>{agentName(v.choices)}</Text> (on this Mac or over Screen Sharing) and open maclab there to finish: the runner,
               Claude and Codex logins, and how to connect your phone.
             </Text>
-            <Text dimColor>Press q to quit.</Text>
+            <Text dimColor>Press n to finish (this account's maclab then opens on the Doctor), q to quit.</Text>
           </Box>
         ) : (
           <Box marginTop={1}>
-            <Text color="green">✔ Ready. Press q to quit.</Text>
+            <Text color="green">✔ Ready. Press n to finish: maclab then opens on the Doctor. q quits.</Text>
           </Box>
         ))}
 
@@ -403,14 +492,19 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           {[
             stepsVisible && v.steps.length ? '↑↓ select · enter: action' : null,
             choiceScreen ? '1-2 choose' : null,
+            v.screen === 'agent' && v.role === 'admin' && v.choices.agent === 'create' ? 'e: name' : null,
             managedHere ? 'u: unlock' : null,
             v.managedScreens.length ? 'm: machine screens' : null,
             hasAuto ? `a: ${applyLabel}` : null,
             'r: refresh',
             stepsVisible && v.steps.length ? 'c: commands' : null,
+            selected?.choice && !selected.managed ? 't: switch' : null,
             idx > 0 ? 'b: back' : null,
             v.canSkip ? 's: skip' : null,
-            v.canNext ? 'n: next' : null,
+            v.canNext ? (v.screen === 'ready' ? 'n: finish' : 'n: next') : null,
+            v.screen !== 'doctor' ? 'd: doctor' : null,
+            v.screen !== 'updates' ? 'p: updates' : null,
+            !v.flow.includes(v.screen) ? 'w: setup' : null,
             v.mode !== 'real' ? `o: ${panel ? 'close ' : ''}overrides` : null,
             v.logDir ? 'l: logs' : null,
             'q: quit',

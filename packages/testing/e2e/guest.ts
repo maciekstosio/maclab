@@ -176,6 +176,7 @@ async function main() {
     const token = sh('/usr/sbin/sysadminctl', ['-secureTokenStatus', 'agent']) + sh('/bin/sh', ['-c', '/usr/sbin/sysadminctl -secureTokenStatus agent 2>&1']);
     expectThat('agent secure token', /ENABLED/.test(token), token.replace(/\n/g, ' ').slice(0, 160), 'Secure token is ENABLED');
     await next('ready');
+    await dashboard();
     return finish();
   }
   await next('runner');
@@ -191,6 +192,7 @@ async function main() {
   for (const s of view.steps) expectStatus(s.id, 'missing');
   await next('connect');
   await next('ready');
+  await dashboard();
   return finish();
 }
 
@@ -223,7 +225,32 @@ async function agentPhase() {
   // Claude Code installs per user, no Unlock needed.
   await timed('agent claude', () => send({ type: 'runStep', id: 'tool.claude' }));
   expectStatus('tool.claude', 'done');
+  await dashboard();
   return finish();
+}
+
+/** After setup: Finish opens the Doctor; its checks run for real; the admin fixes automatic macOS updates. */
+async function dashboard() {
+  if (view.screen === 'ready') await send({ type: 'next' });
+  else await send({ type: 'goto', screen: 'doctor' });
+  expectThat('opens on doctor', view.screen === 'doctor', view.screen, 'doctor');
+  await timed('doctor checks', () => send({ type: 'refresh' }));
+  for (const s of view.steps) report.notes.push(`doctor ${s.id}: ${s.status.kind} ${statusText(s) ?? ''}`);
+  expectThat('doctor: nothing failed', !view.steps.some((s) => s.status.kind === 'failed'), view.steps.filter((s) => s.status.kind === 'failed').map((s) => s.id).join(',') || 'none', 'none');
+  expectStatus('doctor.sessions', 'done');
+  // A VM disk is small: below the threshold is a correct reading too; it just has to read.
+  const disk = step('doctor.disk');
+  expectThat('doctor.disk reads', /GB free of \d+ GB/.test(statusText(disk) ?? ''), `${disk.status.kind} ${statusText(disk)}`, '<n> GB free of <m> GB');
+  if (phase === 'admin') {
+    await timed('fix auto updates', () => send({ type: 'runStep', id: 'doctor.autoupdate' }));
+    expectStatus('doctor.autoupdate', 'done');
+    const v = sh('/usr/bin/defaults', ['read', '/Library/Preferences/com.apple.SoftwareUpdate', 'AutomaticallyInstallMacOSUpdates']);
+    expectThat('auto install off', v === '0', v, '0');
+  }
+  await send({ type: 'goto', screen: 'updates' });
+  await timed('updates checks', () => send({ type: 'refresh' }));
+  for (const s of view.steps) report.notes.push(`updates ${s.id}: ${s.status.kind} ${statusText(s) ?? ''}`);
+  expectThat('updates: nothing failed', !view.steps.some((s) => s.status.kind === 'failed'), view.steps.filter((s) => s.status.kind === 'failed').map((s) => s.id).join(',') || 'none', 'none');
 }
 
 async function finish() {

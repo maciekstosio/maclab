@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/mise outdated --json",
+  "code": 0,
+  "stdout": "{}\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Nothing outdated."
+}

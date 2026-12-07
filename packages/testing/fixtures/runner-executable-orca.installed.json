@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults read /Applications/Orca.app/Contents/Info CFBundleExecutable",
+  "code": 0,
+  "stdout": "Orca\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Hand-written: Orca installed."
+}
