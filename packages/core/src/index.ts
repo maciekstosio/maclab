@@ -6,11 +6,12 @@ export { agentSteps, detectRole, createAgentScript } from './steps/agent';
 export { presetSteps } from './steps/preset';
 export { essentialSteps, latestCltLabel, brewAsOwnerScript, type BrewSubcommand } from './steps/essentials';
 export { doctorSteps, parseWho, describeSessions, parseDf, MIN_FREE_BYTES } from './steps/doctor';
-export { updateSteps, parseBrewOutdated, parseMiseOutdated } from './steps/updates';
-export { packageSteps, PACKAGES, PACKAGE_GROUPS, parseMiseInstalled, type PackageDef, type PackageGroup } from './steps/packages';
+export { updateSteps, parseBrewOutdated, parseMiseOutdated, miseSystemUpgradeScript } from './steps/updates';
+export { androidSdkScript, androidEmulatorScript } from './steps/mobile';
+export { packageSteps, PACKAGES, PACKAGE_GROUPS, parseMiseInstalled, parseMiseShared, miseSystemScript, type PackageDef, type PackageGroup } from './steps/packages';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
-export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
+export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, shimsOnPathScript, parseLatestMacYml, quote } from './util';
 export { tailscaleStatus } from './steps/guided';
 export { launchAgentPlist } from './steps/runner';
 

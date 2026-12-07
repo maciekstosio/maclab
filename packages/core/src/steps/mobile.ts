@@ -1,8 +1,9 @@
 // Mobile packages that need more than one brew or mise call (M3, SPEC §11.2):
 // Xcode (xcodes, signed in with an Apple ID through maclab's dialog), the iOS
-// Simulator, and the Android SDK (command-line tools, per user).
+// Simulator, and the Android SDK (shared, installed by an administrator) with
+// each account's own virtual device.
 import type { StepContext, StepDef } from '../types';
-import { PATHS, lastLine, probe, run } from '../util';
+import { MISE_AS_ROOT, PATHS, lastLine, probe, run } from '../util';
 import { brewCommand, brewRun } from './essentials';
 
 const XCODE_ID = 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"';
@@ -80,22 +81,26 @@ export function errorLine(out: string): string | null {
   );
 }
 
-export const androidSdk = (home: string) => `${home}/Library/Android/sdk`;
 export const AVD_NAME = 'maclab';
 
 /**
- * Installs the Android SDK for this user: licenses, platform-tools, the emulator,
- * the newest platform and build-tools, an arm64 system image for that platform,
- * one virtual device, and ANDROID_HOME in ~/.zprofile. Java comes from mise.
- * React Native's NDK and CMake versions are left to Gradle (licenses are accepted).
+ * Runs as root (an administrator's password): installs the shared Android SDK
+ * into /opt/android-sdk (root-owned, readable by everyone): licenses,
+ * platform-tools, the emulator, the newest platform and build-tools, and an
+ * arm64 system image for that platform. Puts adb and the emulator on everyone's
+ * PATH (/etc/paths.d). Java is the shared one from mise. Virtual devices are
+ * per account (pkg.android-emulator). React Native's NDK and CMake versions are
+ * left to Gradle, which can't write here: an administrator adds them with sdkmanager.
  */
 export function androidSdkScript(): string {
+  const sdk = PATHS.androidSdk;
   return [
     'set -e',
+    MISE_AS_ROOT,
     `export JAVA_HOME="$(${PATHS.mise} where java)"`,
     `TOOLS=${PATHS.androidCmdlineTools}/bin`,
-    'SDK="$HOME/Library/Android/sdk"',
-    'mkdir -p "$SDK"',
+    `SDK=${sdk}`,
+    'install -d -m 755 "$SDK"',
     'sm() { "$TOOLS/sdkmanager" --sdk_root="$SDK" "$@"; }',
     'yes | sm --licenses >/dev/null || true',
     'list=$(sm --list 2>/dev/null)',
@@ -108,11 +113,29 @@ export function androidSdkScript(): string {
     // The SDK gets its own cmdline-tools: Homebrew's avdmanager only sees images next to itself.
     'sm --install "cmdline-tools;latest" platform-tools emulator "$platform" "$build" ${image:+"$image"}',
     'yes | sm --licenses >/dev/null || true',
-    `if [ -n "$image" ] && [ ! -f "$HOME/.android/avd/${AVD_NAME}.ini" ]; then`,
-    `  echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n ${AVD_NAME} -k "$image"`,
+    'chmod -R a+rX "$SDK"',
+    `printf '%s\\n' "$SDK/platform-tools" "$SDK/emulator" "$SDK/cmdline-tools/latest/bin" > /etc/paths.d/android-sdk`,
+    'chmod 644 /etc/paths.d/android-sdk',
+  ].join('\n');
+}
+
+/**
+ * This account's virtual device, from the newest arm64 image in the shared SDK,
+ * and ANDROID_HOME in ~/.zprofile (Gradle and React Native read it).
+ */
+export function androidEmulatorScript(): string {
+  const sdk = PATHS.androidSdk;
+  return [
+    'set -e',
+    `export JAVA_HOME="$(${PATHS.mise} where java)"`,
+    `SDK=${sdk}`,
+    'image=$(cd "$SDK" && ls -d system-images/android-*/google_apis/arm64-v8a 2>/dev/null | sort -V | tail -1)',
+    '[ -n "$image" ] || { echo "The shared Android SDK has no arm64 system image" >&2; exit 1; }',
+    `if [ ! -f "$HOME/.android/avd/${AVD_NAME}.ini" ]; then`,
+    `  echo no | ANDROID_HOME="$SDK" "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n ${AVD_NAME} -k "$(printf '%s' "\${image%/}" | tr / ';')"`,
     'fi',
     'if ! grep -q ANDROID_HOME "$HOME/.zprofile" 2>/dev/null; then',
-    "  printf '\\n# Android SDK (added by maclab)\\nexport ANDROID_HOME=\"$HOME/Library/Android/sdk\"\\nexport PATH=\"$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH\"\\n' >> \"$HOME/.zprofile\"",
+    `  printf '\\n# Android SDK, shared (added by maclab)\\nexport ANDROID_HOME=${sdk}\\n' >> "$HOME/.zprofile"`,
     'fi',
   ].join('\n');
 }
@@ -214,33 +237,52 @@ export const androidSteps: StepDef[] = [
     screen: 'packages',
     group: 'Mobile',
     title: 'Android SDK',
-    goal: 'Installed, with an emulator',
-    why: 'Platform-tools (adb), the newest Android platform and build-tools, the emulator with an arm64 image and one virtual device, in ~/Library/Android/sdk. Enough to build React Native apps and run them on a phone or the emulator. Per account.',
+    goal: 'Installed for every account',
+    why: `Platform-tools (adb), the newest Android platform and build-tools, the emulator and an arm64 image, in ${PATHS.androidSdk}: installed once by an administrator, used by every account. Enough to build React Native apps and run them on a phone or the emulator. Extra pieces Gradle asks for (an NDK, CMake) need an administrator: sudo sdkmanager --sdk_root=${PATHS.androidSdk} "ndk;<version>".`,
     mode: 'auto',
+    password: true,
     poll: false,
     dependsOn: ['pkg.android-tools', 'pkg.java'],
     commands: () => [
-      `sdkmanager --licenses; sdkmanager --install platform-tools emulator "platforms;android-<newest>" "build-tools;<newest>" "system-images;android-<newest>;google_apis;arm64-v8a"`,
-      `avdmanager create avd -n ${AVD_NAME} -k <that image>`,
-      '# ANDROID_HOME and PATH in ~/.zprofile',
+      `sudo sdkmanager --sdk_root=${PATHS.androidSdk} --licenses`,
+      `sudo sdkmanager --sdk_root=${PATHS.androidSdk} --install "cmdline-tools;latest" platform-tools emulator "platforms;android-<newest>" "build-tools;<newest>" "system-images;android-<newest>;google_apis;arm64-v8a"`,
+      '# adb, emulator and avdmanager on everyone\'s PATH: /etc/paths.d/android-sdk',
     ],
     async check(ctx) {
-      const sdk = androidSdk(ctx.sys.home);
+      const sdk = PATHS.androidSdk;
       const tools = pkgRevision(await ctx.sys.readFile(`${sdk}/platform-tools/source.properties`));
       const emulator = pkgRevision(await ctx.sys.readFile(`${sdk}/emulator/source.properties`));
-      const avd = await ctx.sys.exists(`${ctx.sys.home}/.android/avd/${AVD_NAME}.ini`);
       if (!tools && !emulator) return { ok: false, detail: 'not installed' };
-      const missing = [!tools && 'platform-tools', !emulator && 'emulator', !avd && 'virtual device'].filter(Boolean);
+      const missing = [!tools && 'platform-tools', !emulator && 'emulator'].filter(Boolean);
       if (missing.length) return { ok: false, detail: `${missing.join(', ')} missing` };
       return { ok: true, detail: `platform-tools ${tools}, emulator ${emulator}` };
     },
     async apply(ctx) {
-      const dir = await ctx.sys.makeTempDir();
-      const file = `${dir}/android-sdk.sh`;
-      await ctx.sys.writeFile(file, androidSdkScript());
       ctx.progress('downloading');
-      const r = await run(ctx, PATHS.bash, [file], 2 * 60 * 60_000);
+      const r = await ctx.sys.execAsAdmin(androidSdkScript(), { reason: 'install the Android SDK for every account', onLine: (l) => ctx.log(l), timeoutMs: 2 * 60 * 60_000 });
       if (r.code !== 0) throw new Error(errorLine(`${r.stdout}\n${r.stderr}`) || 'sdkmanager failed');
+    },
+  },
+  {
+    id: 'pkg.android-emulator',
+    screen: 'packages',
+    group: 'Mobile',
+    title: 'Android virtual device',
+    goal: 'Created',
+    why: `Your own emulator device ("${AVD_NAME}"), from the shared SDK's image, and ANDROID_HOME in ~/.zprofile. Per account, takes seconds, no administrator needed.`,
+    mode: 'auto',
+    poll: false,
+    dependsOn: ['pkg.android-sdk'],
+    commands: () => [`avdmanager create avd -n ${AVD_NAME} -k "system-images;android-<newest>;google_apis;arm64-v8a"`, `# export ANDROID_HOME=${PATHS.androidSdk} in ~/.zprofile`],
+    async check(ctx) {
+      return (await ctx.sys.exists(`${ctx.sys.home}/.android/avd/${AVD_NAME}.ini`)) ? { ok: true, detail: AVD_NAME } : { ok: false, detail: 'not created' };
+    },
+    async apply(ctx) {
+      const dir = await ctx.sys.makeTempDir();
+      const file = `${dir}/android-emulator.sh`;
+      await ctx.sys.writeFile(file, androidEmulatorScript());
+      const r = await run(ctx, PATHS.bash, [file], 10 * 60_000);
+      if (r.code !== 0) throw new Error(errorLine(`${r.stdout}\n${r.stderr}`) || 'avdmanager failed');
     },
   },
 ];

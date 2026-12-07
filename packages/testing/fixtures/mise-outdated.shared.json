@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/mise outdated --json",
+  "code": 0,
+  "stdout": "{\n  \"bun\": {\n    \"name\": \"bun\",\n    \"requested\": \"1\",\n    \"current\": \"1.1.0\",\n    \"bump\": null,\n    \"latest\": \"1.4.5\",\n    \"source\": {\n      \"type\": \"mise.toml\",\n      \"path\": \"/etc/mise/config.toml\"\n    }\n  },\n  \"rust\": {\n    \"name\": \"rust\",\n    \"requested\": \"stable\",\n    \"current\": \"1.92.0\",\n    \"bump\": null,\n    \"latest\": \"1.93.0\",\n    \"source\": {\n      \"type\": \"mise.toml\",\n      \"path\": \"/Users/admin/.config/mise/config.toml\"\n    }\n  }\n}\n",
+  "stderr": "",
+  "source": "vm",
+  "note": "One shared tool (from /etc/mise/config.toml) and one of this account's own outdated. bun's entry from a Tart VM run; rust's added by hand."
+}
