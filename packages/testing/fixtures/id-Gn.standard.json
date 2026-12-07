@@ -1,0 +1,9 @@
+{
+  "cmd": "/usr/bin/id -Gn",
+  "code": 0,
+  "stdout": "staff everyone localaccounts com.apple.access_screensharing com.apple.sharepoint.group.1 com.apple.sharepoint.group.2 _lpoperator _developer\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "A standard account."
+}

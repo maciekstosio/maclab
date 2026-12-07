@@ -1,30 +1,44 @@
 // The engine's flow, in test mode: every step overridden, the System never touched.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ALL_STEPS, Engine, OVERRIDE_SETS, type Override, type ScreenId, type ViewState } from '@maclab/core';
+import { ALL_STEPS, Engine, FLOW, OVERRIDE_SETS, type Intent, type Override, type Prompt, type Role, type ScreenId, type ViewState } from '@maclab/core';
 import { NullSystem } from './systems';
 
 const ids = ALL_STEPS.map((s) => s.id);
 let current: { engine: Engine; sys: NullSystem } | null = null;
 
-async function setup(set: string, opts: { password?: string | null; extra?: Record<string, Override>; state?: object } = {}) {
+async function setup(
+  set: string,
+  opts: {
+    password?: string | null;
+    extra?: Record<string, Override>;
+    state?: object;
+    role?: Role;
+    /** Answers every prompt (default: the password, or cancel when it is null). */
+    answer?: (p: Prompt) => Intent;
+  } = {},
+) {
   const sys = new NullSystem();
   if (opts.state) await sys.writeFile(`${sys.home}/.config/maclab/test-state.json`, JSON.stringify({ version: 1, ...opts.state }));
-  const engine = new Engine(sys, { overrides: { ...OVERRIDE_SETS[set]!.overrides(ids), ...opts.extra } });
+  const engine = new Engine(sys, { overrides: { ...OVERRIDE_SETS[set]!.overrides(ids), ...opts.extra }, role: opts.role });
   let last!: ViewState;
   const prompts: string[] = [];
-  const answer = opts.password === undefined ? 'secret' : opts.password;
+  const shown: Prompt[] = [];
+  const password = opts.password === undefined ? 'secret' : opts.password;
+  const answer = opts.answer ?? ((): Intent => (password === null ? { type: 'cancelPrompt' } : { type: 'submitPassword', password }));
   engine.subscribe((v) => {
     last = v;
-    if (v.prompt) {
+    if (v.prompt && v.prompt !== shown.at(-1)) {
+      shown.push(v.prompt);
       prompts.push(v.prompt.reason);
-      queueMicrotask(() => void engine.dispatch(answer === null ? { type: 'cancelPrompt' } : { type: 'submitPassword', password: answer }));
+      const p = v.prompt;
+      queueMicrotask(() => void engine.dispatch(answer(p)));
     }
   });
   await engine.start();
   current = { engine, sys };
   const statuses = () => Object.fromEntries(last.steps.map((s) => [s.id, s.status.kind]));
   const step = (id: string) => last.steps.find((s) => s.id === id)!;
-  return { sys, engine, view: () => last, prompts, statuses, step };
+  return { sys, engine, view: () => last, prompts, shown, statuses, step };
 }
 
 afterEach(() => {
@@ -74,6 +88,15 @@ describe('fresh Mac, full flow', () => {
     await go('remote');
     await personDoes('remote.ssh');
     await personDoes('remote.screensharing');
+    await go('agent');
+
+    // Not chosen yet: every screen is listed; a choice is needed to go on.
+    expect(view().flow).toEqual(FLOW);
+    expect(view().canNext).toBe(false);
+    expect(view().canSkip).toBe(false);
+    await engine.dispatch({ type: 'chooseAgent', agent: 'self' });
+    expect(view().steps).toEqual([]);
+    expect(view().flow).toEqual(['preset', 'essentials', 'tailscale', 'remote', 'agent', 'runner', 'accounts', 'connect', 'ready']);
     await go('runner');
 
     expect(view().canNext).toBe(false);
@@ -158,10 +181,139 @@ describe('re-runs and choices', () => {
 
   test('override panel lists every step and can reset one', async () => {
     const { engine, view } = await setup('fresh');
-    expect(view().allSteps.length).toBe(ALL_STEPS.filter((s) => s.id !== 'preset.autologin' || true).length);
+    // The agent account step only applies once "create" is chosen.
+    expect(view().allSteps.map((s) => s.id)).toEqual(ALL_STEPS.filter((s) => s.id !== 'account.agent').map((s) => s.id));
     await engine.dispatch({ type: 'override', id: 'tool.gh', value: 'done' });
     expect(view().allSteps.find((s) => s.id === 'tool.gh')!.override).toBe('done');
     await engine.dispatch({ type: 'overrideAll', value: 'done' });
     expect(view().allSteps.every((s) => s.override === 'done')).toBe(true);
+  });
+});
+
+describe('agent account (admin)', () => {
+  const atAgent = { screen: 'agent', choices: { preset: 'gui-host', runner: null } };
+
+  test('create: new password is checked (too short, mismatch), then the admin password; the flow ends at Ready', async () => {
+    const answers: Intent[] = [
+      { type: 'submitPassword', password: 'short', confirm: 'short' },
+      { type: 'submitPassword', password: 'long-enough-1', confirm: 'long-enough-2' },
+      { type: 'submitPassword', password: 'long-enough-1', confirm: 'long-enough-1' },
+      { type: 'submitPassword', password: 'admin-secret' },
+    ];
+    const { engine, view, shown, step } = await setup('done', { state: atAgent, extra: { 'account.agent': 'missing' }, answer: () => answers.shift()! });
+    expect(view().screen).toBe('agent');
+    expect(view().role).toBe('admin');
+    await engine.dispatch({ type: 'chooseAgent', agent: 'create' });
+    expect(view().flow).toEqual(['preset', 'essentials', 'tailscale', 'remote', 'agent', 'ready']);
+    expect(step('account.agent').status.kind).toBe('missing');
+    expect(step('account.agent').commands[0]).toContain('-password <new password>');
+    expect(view().canNext).toBe(false);
+
+    await engine.dispatch({ type: 'applyAll' });
+    expect(shown.map((p) => [p.kind, p.error ?? null])).toEqual([
+      ['new-password', null],
+      ['new-password', 'Use at least 8 characters.'],
+      ['new-password', "The passwords don't match."],
+      ['password', null],
+    ]);
+    expect(answers).toEqual([]);
+    expect(step('account.agent').status.kind).toBe('done');
+    await engine.dispatch({ type: 'next' });
+    expect(view().screen).toBe('ready');
+    await engine.dispatch({ type: 'back' });
+    expect(view().screen).toBe('agent');
+  });
+
+  test('create: cancelling the new password fails the step; a wrong admin password too', async () => {
+    let cancel = true;
+    const { engine, step } = await setup('done', {
+      state: atAgent,
+      extra: { 'account.agent': 'missing' },
+      answer: (p) =>
+        cancel ? { type: 'cancelPrompt' } : p.kind === 'new-password' ? { type: 'submitPassword', password: 'abcdefgh', confirm: 'abcdefgh' } : { type: 'submitPassword', password: 'wrong' },
+    });
+    await engine.dispatch({ type: 'chooseAgent', agent: 'create' });
+    await engine.dispatch({ type: 'applyAll' });
+    expect(step('account.agent').status).toMatchObject({ kind: 'failed', reason: 'Cancelled at the password prompt' });
+    cancel = false;
+    await engine.dispatch({ type: 'retry', id: 'account.agent' });
+    expect(step('account.agent').status).toMatchObject({ kind: 'failed', reason: expect.stringContaining('Incorrect password') });
+  });
+
+  test('old (version 1) progress files still load, with no agent choice', async () => {
+    const { view } = await setup('done', { state: { screen: 'runner', choices: { preset: 'secure', runner: 'orca' } } });
+    expect(view().screen).toBe('runner');
+    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null });
+  });
+});
+
+describe('standard user', () => {
+  test('walks only the per-user part; machine-wide screens are greyed until Unlock', async () => {
+    const { engine, view, step, statuses, shown } = await setup('fresh', {
+      role: 'standard',
+      answer: (p) => ({ type: 'submitPassword', password: shown.filter((x) => x.kind === 'admin-login').length === 1 ? 'wrong' : 'pw', name: p.kind === 'admin-login' ? 'admin' : undefined }),
+    });
+    expect(view().role).toBe('standard');
+    expect(view().flow).toEqual(['runner', 'accounts', 'connect', 'ready']);
+    expect(view().managedScreens).toEqual(['preset', 'essentials', 'tailscale', 'remote']);
+    expect(view().screen).toBe('runner');
+    expect(view().unlockedAs).toBeNull();
+
+    // The agent screen is admin-only: going there lands on the first screen.
+    await engine.dispatch({ type: 'goto', screen: 'agent' });
+    expect(view().screen).toBe('runner');
+    await engine.dispatch({ type: 'chooseRunner', runner: 'orca' });
+    expect(step('runner.app').managed).toBe(false);
+    expect(step('runner.app').commands.join('\n')).toContain('/Users/admin/Applications');
+
+    // Essentials: Homebrew things are managed; Claude Code (per user) is not.
+    await engine.dispatch({ type: 'goto', screen: 'essentials' });
+    expect(view().screen).toBe('essentials');
+    expect(step('tool.gh').managed).toBe(true);
+    expect(step('tool.homebrew').managed).toBe(true);
+    expect(step('tool.claude').managed).toBe(false);
+    expect(view().canSkip).toBe(false);
+    await engine.dispatch({ type: 'applyAll' });
+    expect(statuses()).toMatchObject({ 'tool.claude': 'done', 'tool.gh': 'missing', 'tool.homebrew': 'missing' });
+    await engine.dispatch({ type: 'runStep', id: 'tool.gh' });
+    expect(view().message).toContain('Unlock');
+    expect(statuses()['tool.gh']).toBe('missing');
+
+    // Unlock: a wrong password keeps the prompt open with a reason; the right one unlocks.
+    await engine.dispatch({ type: 'unlock' });
+    expect(shown.map((p) => [p.kind, p.error ?? null])).toEqual([
+      ['admin-login', null],
+      ['admin-login', 'Incorrect name or password (simulated)'],
+    ]);
+    expect(view().unlockedAs).toBe('admin');
+    expect(step('tool.gh').managed).toBe(false);
+    expect(step('tool.gh').commands[0]).toContain("sudo -H -u <Homebrew's owner>");
+    await engine.dispatch({ type: 'applyAll' });
+    expect(Object.values(statuses()).every((s) => s === 'done')).toBe(true);
+    expect(shown.length).toBe(2); // unlocked: no more password prompts
+
+    // The preset admin batch runs unlocked too.
+    await engine.dispatch({ type: 'goto', screen: 'preset' });
+    await engine.dispatch({ type: 'choosePreset', preset: 'gui-host' });
+    await engine.dispatch({ type: 'applyAll' });
+    expect(statuses()).toMatchObject({ 'preset.sleep': 'done', 'preset.firewall': 'done' });
+    expect(shown.length).toBe(2);
+
+    // Next from a machine-wide screen leads back into the wizard.
+    await engine.dispatch({ type: 'next' });
+    expect(view().screen).toBe('runner');
+  });
+
+  test('cancelling Unlock leaves things managed', async () => {
+    const { engine, view, step } = await setup('fresh', { role: 'standard', password: null, state: { screen: 'essentials', choices: { preset: null, runner: null } } });
+    expect(view().screen).toBe('essentials');
+    await engine.dispatch({ type: 'unlock' });
+    expect(view().unlockedAs).toBeNull();
+    expect(step('tool.gh').managed).toBe(true);
+  });
+
+  test('a saved admin-only screen falls back to the first screen', async () => {
+    const { view } = await setup('fresh', { role: 'standard', state: { screen: 'agent', choices: { preset: null, runner: null } } });
+    expect(view().screen).toBe('runner');
   });
 });

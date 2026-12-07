@@ -23,9 +23,9 @@ describe('every check is read-only', () => {
   for (const step of ALL_STEPS) {
     test(step.id, async () => {
       for (const preset of ['gui-host', 'secure'] as const) {
-        for (const runner of ['orca', 't3code', null] as const) {
+        for (const [runner, agent, role] of [['orca', 'create', 'admin'], ['t3code', 'self', 'standard'], [null, null, 'admin']] as const) {
           const sys = new RecordingSystem(() => undefined, {}, [PATHS.tailscaleApp]);
-          const ctx: StepContext = { sys, choices: { preset, runner }, log: () => {}, progress: () => {} };
+          const ctx: StepContext = { sys, choices: { preset, runner, agent }, role, log: () => {}, progress: () => {} };
           await step.check(ctx);
           for (const call of sys.calls) {
             const [cmd, ...args] = call.split(' ');
@@ -35,6 +35,12 @@ describe('every check is read-only', () => {
       }
     });
   }
+});
+
+test('the allowlist has the role and agent account queries', () => {
+  expect(isReadOnlyCommand(PATHS.id, ['-Gn'], '/Users/admin')).toBe(true);
+  expect(isReadOnlyCommand(PATHS.dscl, ['.', '-read', '/Users/agent', 'UniqueID'], '/Users/admin')).toBe(true);
+  expect(isReadOnlyCommand(PATHS.dseditgroup, ['-o', 'checkmember', '-m', 'agent', 'admin'], '/Users/admin')).toBe(true);
 });
 
 describe('the allowlist rejects changes', () => {
@@ -50,6 +56,11 @@ describe('the allowlist rejects changes', () => {
     [PATHS.ditto, ['-x', '-k', 'a.zip', '/Applications']],
     ['/bin/bash', ['-c', 'echo hi']],
     ['/usr/bin/open', ['-a', 'Tailscale; rm -rf ~']],
+    [PATHS.dscl, ['.', '-create', '/Users/agent']],
+    [PATHS.dscl, ['.', '-read', '/Users/someone', 'UniqueID']],
+    [PATHS.dseditgroup, ['-o', 'edit', '-a', 'agent', '-t', 'user', 'admin']],
+    [PATHS.sysadminctl, ['-addUser', 'agent']],
+    [PATHS.id, ['-u', 'agent']],
   ])('%s %p', (cmd, args) => {
     expect(isReadOnlyCommand(cmd, args, '/Users/admin')).toBe(false);
   });

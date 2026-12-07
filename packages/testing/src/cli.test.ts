@@ -17,6 +17,13 @@ test('--test defaults to the fresh set', () => {
   expect(o.screen).toBe('essentials');
   expect(Object.values(o.overrides).every((v) => v === 'missing')).toBe(true);
 });
+test('--role overrides role detection', () => {
+  expect(parseCli([]).role).toBeNull();
+  expect(parseCli(['--test', '--role', 'standard']).role).toBe('standard');
+  expect(parseCli(['--role=admin']).role).toBe('admin');
+  expect(parseCli(['--test', '--screen', 'agent']).screen).toBe('agent');
+  expect(() => parseCli(['--role', 'root'])).toThrow('Unknown role');
+});
 test('bad input is explained', () => {
   expect(() => parseCli(['--as', 'nope'])).toThrow('Unknown set');
   expect(() => parseCli(['--override', 'tool.nope=done'])).toThrow('step id');
