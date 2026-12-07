@@ -254,22 +254,42 @@ async function dashboard() {
   await packages();
 }
 
-/** Packages: every row reads; one real install each — a Homebrew one as the admin, a mise one in the other accounts. */
+/**
+ * Packages: every row reads. The admin installs a Homebrew item and a shared
+ * mise one (and, with --android, the shared SDK); the agent account then finds
+ * them installed, with nothing in its own home, and runs them from a login shell.
+ */
 async function packages() {
   await send({ type: 'goto', screen: 'packages' });
   await timed('packages checks', () => send({ type: 'refresh' }));
   for (const s of view.steps) report.notes.push(`packages ${s.id}: ${s.status.kind} ${statusText(s) ?? ''}`);
   expectThat('packages: nothing failed', !view.steps.some((s) => s.status.kind === 'failed'), view.steps.filter((s) => s.status.kind === 'failed').map((s) => s.id).join(',') || 'none', 'none');
-  const id = phase === 'admin' ? 'pkg.redis' : 'pkg.uv';
-  await timed(`install ${id}`, () => send({ type: 'runStep', id }));
-  expectStatus(id, 'done');
-  if (phase === 'admin' && process.argv.includes('--android')) {
-    for (const a of ['pkg.android-tools', 'pkg.java', 'pkg.android-sdk']) {
-      await timed(`install ${a}`, () => send({ type: 'runStep', id: a }));
-      expectStatus(a, 'done');
+  const android = process.argv.includes('--android');
+  if (phase === 'admin') {
+    for (const id of ['pkg.redis', 'pkg.uv', ...(android ? ['pkg.android-tools', 'pkg.java', 'pkg.android-sdk', 'pkg.android-emulator'] : [])]) {
+      await timed(`install ${id}`, () => send({ type: 'runStep', id }));
+      expectStatus(id, 'done');
     }
-    const avds = sh(`${process.env.HOME}/Library/Android/sdk/emulator/emulator`, ['-list-avds']);
-    expectThat('android virtual device', avds.split('\n').includes('maclab'), avds, 'maclab');
+    // The shared upgrade runs as root (nothing outdated right after installing: it must still succeed).
+    await send({ type: 'goto', screen: 'updates' });
+    await timed('upgrade shared mise', () => send({ type: 'runStep', id: 'update.mise-shared' }));
+    expectStatus('update.mise-shared', 'done');
+  } else {
+    // Installed by the admin: done here without installing anything.
+    for (const id of ['pkg.uv', ...(android ? ['pkg.java', 'pkg.android-sdk'] : [])]) expectStatus(id, 'done');
+    expectThat('agent: managed by admin', !!step('pkg.uv').managed, String(step('pkg.uv').managed), 'true');
+    const own = sh('/bin/ls', [`${process.env.HOME}/.local/share/mise/installs`]);
+    expectThat('agent: no mise installs of its own', /No such file/.test(own), own.replace(/\n/g, ', '), 'No such file or directory');
+    if (android) {
+      await timed('install pkg.android-emulator', () => send({ type: 'runStep', id: 'pkg.android-emulator' }));
+      expectStatus('pkg.android-emulator', 'done');
+    }
+  }
+  const uv = sh('/bin/zsh', ['-lc', 'command -v uv; uv --version']);
+  expectThat(`${phase}: uv from the shared shims`, /^\/usr\/local\/share\/mise\/shims\/uv\nuv \d/.test(uv), uv.replace(/\n/g, ' | '), '/usr/local/share/mise/shims/uv | uv <version>');
+  if (android) {
+    const avds = sh('/bin/zsh', ['-lc', 'echo "$ANDROID_HOME"; command -v adb; emulator -list-avds']);
+    expectThat(`${phase}: android SDK on PATH, own virtual device`, avds.split('\n').join('|') === '/opt/android-sdk|/opt/android-sdk/platform-tools/adb|maclab', avds.replace(/\n/g, ' | '), '/opt/android-sdk | /opt/android-sdk/platform-tools/adb | maclab');
   }
 }
 
