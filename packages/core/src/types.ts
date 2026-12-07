@@ -49,7 +49,7 @@ export type RunnerId = 'orca' | 't3code';
 export type StepStatus =
   | { kind: 'unknown' }
   | { kind: 'checking' }
-  | { kind: 'done'; detail: string }
+  | { kind: 'done'; detail: string; unavailable?: boolean }
   | { kind: 'missing'; detail?: string }
   | { kind: 'queued' }
   | { kind: 'running'; phase: 'downloading' | 'installing' | 'applying' | 'waiting'; progress?: number }
@@ -73,7 +73,10 @@ export type Mode = 'real' | 'hybrid' | 'test';
 
 export interface CheckResult {
   ok: boolean;
+  /** The Mac's current state, in words ("System sleep is on"). */
   detail: string;
+  /** This Mac has no such setting: nothing to do (shown as "Not available", not as done). */
+  unavailable?: boolean;
 }
 
 export interface Choices {
@@ -111,6 +114,8 @@ export interface StepDef {
   screen: ScreenId;
   title: string;
   why: string;
+  /** The state after maclab (or you) did it, for "Now → After" ("Never sleeps"). */
+  goal?: string | ((choices: Choices) => string);
   mode: StepMode;
   dependsOn?: string[];
   /** Skipped for this preset/runner. */
@@ -132,6 +137,8 @@ export interface StepView {
   screen: ScreenId;
   title: string;
   why: string;
+  /** What it will be after the step ("Never sleeps"). */
+  goal: string | null;
   mode: StepMode;
   admin: boolean;
   status: StepStatus;

@@ -43,7 +43,7 @@ describe('preset checks', () => {
     expect(await check('preset.sleep', answering({ [PMSET]: 'pmset-g.fresh' }))).toMatchObject({ ok: false });
     expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g.fresh' }))).toMatchObject({ ok: false });
     // A VM (and some Macs) have no autorestart setting at all: nothing to do.
-    expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g.vm-fresh' }))).toEqual({ ok: true, detail: 'Not available on this Mac' });
+    expect(await check('preset.autorestart', answering({ [PMSET]: 'pmset-g.vm-fresh' }))).toEqual({ ok: true, unavailable: true, detail: 'Not available on this Mac' });
   });
 
   test('firewall: on, off, and stealth for the Secure preset', async () => {
