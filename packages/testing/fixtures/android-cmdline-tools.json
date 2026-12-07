@@ -1,0 +1,9 @@
+{
+  "cmd": "(file) /opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/source.properties",
+  "code": 0,
+  "stdout": "Pkg.Revision=22.0\nPkg.Path=cmdline-tools;22.0\nPkg.Desc=Android SDK Command-line Tools\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "A file, not a command."
+}

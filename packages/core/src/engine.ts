@@ -609,6 +609,12 @@ export class Engine {
   private async simulateApply(step: StepDef): Promise<void> {
     const log = (l: string) => this.log(step.id, l);
     for (const c of step.commands?.(this.choices, this.sys, this.role) ?? []) log(`[simulated] $ ${c}`);
+    if (step.appleId) {
+      const id = await this.askAppleId(`download ${step.title}`);
+      if (id === null) throw new Error('Cancelled at the Apple ID prompt');
+      log('[simulated] xcodes signs in with your Apple ID');
+      if ((await this.askCode('finish signing in to Apple')) === null) throw new Error('Cancelled at the two-factor code prompt');
+    }
     if (step.newPasswordFor) {
       const pw = await this.askNewPassword(step.newPasswordFor(this.choices));
       if (pw === null) throw new Error('Cancelled at the password prompt');
@@ -708,6 +714,20 @@ export class Engine {
     return (await this.ask({ kind: 'password', reason }))?.password ?? null;
   }
 
+  /** The Apple ID typed last (this run only), offered again next time. */
+  private lastAppleId = '';
+
+  private async askAppleId(reason: string): Promise<{ name: string; password: string } | null> {
+    const a = await this.ask({ kind: 'apple-id', reason, name: this.lastAppleId });
+    if (!a) return null;
+    this.lastAppleId = a.name ?? '';
+    return { name: a.name ?? '', password: a.password };
+  }
+
+  private async askCode(reason: string): Promise<string | null> {
+    return (await this.ask({ kind: 'code', reason }))?.password.trim() ?? null;
+  }
+
   private async askNewPassword(account: string): Promise<string | null> {
     return (await this.ask({ kind: 'new-password', reason: `choose a password for the "${account}" account`, account }))?.password ?? null;
   }
@@ -715,6 +735,12 @@ export class Engine {
   /** Checks a new password here, so every front end gets the same rules; a refused answer keeps the prompt open. */
   private answerPrompt(a: PromptAnswer): void {
     const p = this.prompt;
+    const refuse = (error: string) => {
+      this.prompt = { ...p!, error };
+      this.emit();
+    };
+    if (p?.kind === 'apple-id' && (!a.name?.trim() || !a.password)) return refuse('Enter your Apple ID and its password.');
+    if (p?.kind === 'code' && !/^\d{6}$/.test(a.password.trim())) return refuse('Enter the 6-digit code.');
     if (p?.kind === 'new-password') {
       const error =
         a.password.length < MIN_PASSWORD_LENGTH
@@ -750,6 +776,8 @@ export class Engine {
       progress: (phase, fraction) => this.set(step.id, { kind: 'running', phase, progress: fraction }),
       askNewPassword: (account) => this.askNewPassword(account),
       askPassword: (reason) => this.askPassword(reason),
+      askAppleId: (reason) => this.askAppleId(reason),
+      askCode: (reason) => this.askCode(reason),
     };
   }
 

@@ -424,3 +424,62 @@ describe('packages', () => {
     expect(std.calls[0]).toContain(`-u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${PATHS.brew} install postgresql@17`);
   });
 });
+
+describe('mobile packages', () => {
+  const APPLE = { name: 'dev@example.com', password: 'apple-pass-789' };
+
+  test('Xcode: xcodes first, then one root script; the Apple ID only in secret files, the code written when xcodes asks', async () => {
+    const sys = new RecordingSystem(() => ok);
+    sys.adminOutput = ['Downloading Xcode 27.2', 'Two-factor authentication is enabled for this account.'];
+    const asked: string[] = [];
+    await apply('pkg.xcode', sys, undefined, {
+      askAppleId: async (r) => (asked.push(`apple ${r}`), APPLE),
+      askCode: async (r) => (asked.push(`code ${r}`), '123456'),
+    });
+    expect(asked).toEqual(['apple download Xcode from Apple', 'code finish signing in to Apple']);
+    expect(sys.calls[0]).toBe(`${PATHS.brew} install xcodes aria2`);
+    const admin = sys.calls.filter((c) => c.startsWith('(admin)'));
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain('export XCODES_USERNAME="$(cat "$s/apple-id")" XCODES_PASSWORD="$(cat "$s/apple-password")"');
+    expect(admin[0]).toContain(`${PATHS.script} -q /dev/null ${PATHS.xcodes} install --latest --select --experimental-unxip --empty-trash < <(code)`);
+    expect(sys.secrets).toEqual([{ 'apple-id': APPLE.name, 'apple-password': APPLE.password }]);
+    expect(sys.answered).toEqual({ code: '123456' });
+    expect(Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(admin[0]!.slice('(admin) '.length)) }).exitCode).toBe(0);
+    for (const c of sys.calls) {
+      expect(c).not.toContain(APPLE.password);
+      expect(c).not.toContain(APPLE.name);
+    }
+  });
+
+  test('Xcode: cancelling the Apple ID stops before anything runs as admin; a cancelled code reaches the script as "cancel"', async () => {
+    const sys = new RecordingSystem(() => ok, {}, [PATHS.xcodes]);
+    await expect(apply('pkg.xcode', sys, undefined, { askAppleId: async () => null, askCode: async () => '1' })).rejects.toThrow('Cancelled at the Apple ID prompt');
+    expect(sys.calls).toEqual([]);
+    sys.adminOutput = ['Enter "6" digit code from one of your trusted devices:'];
+    await apply('pkg.xcode', sys, undefined, { askAppleId: async () => APPLE, askCode: async () => null });
+    expect(sys.answered).toEqual({ code: 'cancel' });
+  });
+
+  test('iOS Simulator: xcodebuild -downloadPlatform as admin; Android tools: the cask', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('pkg.ios-simulator', sys);
+    await apply('pkg.android-tools', sys);
+    expect(sys.calls).toEqual([`(admin) ${PATHS.xcodebuild} -downloadPlatform iOS`, `${PATHS.brew} install --cask android-commandlinetools`]);
+  });
+
+  test('Android SDK: a per-user script (newest platform, licenses, image, AVD, ANDROID_HOME) that bash accepts', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('pkg.android-sdk', sys, undefined, { role: 'standard' });
+    const write = sys.calls.find((c) => c.startsWith('write '))!;
+    const file = write.slice('write '.length);
+    expect(sys.calls).toContain(`${PATHS.bash} ${file}`);
+    expect(sys.calls.some((c) => c.startsWith('(admin)'))).toBe(false);
+    const script = (await sys.readFile(file))!;
+    for (const part of ['sm --licenses', `${PATHS.mise} where java`, 'grep -oE \'platforms;android-[0-9]+ \'', 'google_apis;arm64-v8a', 'avdmanager" create avd -n maclab', 'export ANDROID_HOME='])
+      expect(script).toContain(part);
+    // Syntax only (bash -n runs nothing).
+    const check = Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) });
+    expect(check.stderr.toString()).toBe('');
+    expect(check.exitCode).toBe(0);
+  });
+});

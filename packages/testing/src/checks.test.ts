@@ -338,3 +338,47 @@ describe('package checks', () => {
     expect(isReadOnlyCommand(PATHS.defaults, ['write', '/Applications/Ollama.app/Contents/Info', 'CFBundleShortVersionString'], HOME)).toBe(false);
   });
 });
+
+describe('mobile package checks', () => {
+  const SEL = `${PATHS.xcodeSelect} -p`;
+  const MDFIND = `${PATHS.mdfind} kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"`;
+  const RUNTIMES = `${PATHS.xcrun} simctl list runtimes --json`;
+
+  test('Xcode: the selected one with its version; else any Spotlight finds; Command Line Tools alone is not Xcode', async () => {
+    const ver = `${PATHS.defaults} read /Applications/Xcode-27.2.0.app/Contents/Info CFBundleShortVersionString`;
+    const selected = new RecordingSystem((cmd, args) => {
+      const k = [cmd, ...args].join(' ');
+      if (k === SEL) return fixture('xcode-select-p');
+      if (k === ver) return { code: 0, stdout: '27.2\n', stderr: '' };
+      return undefined;
+    });
+    expect(await check('pkg.xcode', selected)).toEqual({ ok: true, detail: 'Xcode 27.2' });
+    // Only the Command Line Tools selected, Xcode elsewhere: found, not selected.
+    const notSelected = answering({ [SEL]: 'xcode-select-p.vm-done', [MDFIND]: 'mdfind-xcode' });
+    expect(await check('pkg.xcode', notSelected)).toMatchObject({ ok: true, detail: expect.stringContaining('(not selected') });
+    expect(await check('pkg.xcode', answering({ [SEL]: 'xcode-select-p.vm-done' }))).toEqual({ ok: false, detail: 'not installed' });
+    for (const k of [SEL, MDFIND, RUNTIMES]) {
+      const [cmd, ...args] = k.split(' ');
+      expect(isReadOnlyCommand(cmd!, k === MDFIND ? ['kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"'] : args, HOME)).toBe(true);
+    }
+  });
+
+  test('iOS Simulator: the newest available iOS runtime', async () => {
+    expect(await check('pkg.ios-simulator', answering({ [RUNTIMES]: 'simctl-runtimes' }))).toEqual({ ok: true, detail: 'iOS 27.2' });
+    expect(await check('pkg.ios-simulator', answering({ [RUNTIMES]: 'simctl-runtimes.none' }))).toEqual({ ok: false, detail: 'no iOS runtime' });
+    expect(await check('pkg.ios-simulator', answering({}))).toEqual({ ok: false, detail: 'needs Xcode' });
+  });
+
+  test('Android: tools from the cask, SDK parts and the virtual device per user', async () => {
+    const sys = answering({});
+    await sys.writeFile(`${PATHS.androidCmdlineTools}/source.properties`, fixture('android-cmdline-tools').stdout);
+    expect(await check('pkg.android-tools', sys)).toEqual({ ok: true, detail: '22.0' });
+    expect(await check('pkg.android-sdk', sys)).toEqual({ ok: false, detail: 'not installed' });
+    const sdk = `${sys.home}/Library/Android/sdk`;
+    await sys.writeFile(`${sdk}/platform-tools/source.properties`, fixture('android-platform-tools').stdout);
+    await sys.writeFile(`${sdk}/emulator/source.properties`, fixture('android-emulator').stdout);
+    expect(await check('pkg.android-sdk', sys)).toEqual({ ok: false, detail: 'virtual device missing' });
+    await sys.writeFile(`${sys.home}/.android/avd/maclab.ini`, 'avd.ini.encoding=UTF-8\n');
+    expect(await check('pkg.android-sdk', sys)).toMatchObject({ ok: true, detail: expect.stringMatching(/^platform-tools 37\.0\.3, emulator /) });
+  });
+});

@@ -263,6 +263,14 @@ async function packages() {
   const id = phase === 'admin' ? 'pkg.redis' : 'pkg.uv';
   await timed(`install ${id}`, () => send({ type: 'runStep', id }));
   expectStatus(id, 'done');
+  if (phase === 'admin' && process.argv.includes('--android')) {
+    for (const a of ['pkg.android-tools', 'pkg.java', 'pkg.android-sdk']) {
+      await timed(`install ${a}`, () => send({ type: 'runStep', id: a }));
+      expectStatus(a, 'done');
+    }
+    const avds = sh(`${process.env.HOME}/Library/Android/sdk/emulator/emulator`, ['-list-avds']);
+    expectThat('android virtual device', avds.split('\n').includes('maclab'), avds, 'maclab');
+  }
 }
 
 async function finish() {

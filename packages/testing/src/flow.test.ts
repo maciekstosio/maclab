@@ -24,7 +24,16 @@ async function setup(
   const prompts: string[] = [];
   const shown: Prompt[] = [];
   const password = opts.password === undefined ? 'secret' : opts.password;
-  const answer = opts.answer ?? ((): Intent => (password === null ? { type: 'cancelPrompt' } : { type: 'submitPassword', password }));
+  const answer =
+    opts.answer ??
+    ((p: Prompt): Intent =>
+      password === null
+        ? { type: 'cancelPrompt' }
+        : p.kind === 'apple-id'
+          ? { type: 'submitPassword', name: 'dev@example.com', password }
+          : p.kind === 'code'
+            ? { type: 'submitPassword', password: '123456' }
+            : { type: 'submitPassword', password });
   engine.subscribe((v) => {
     last = v;
     if (v.prompt && v.prompt !== shown.at(-1)) {
