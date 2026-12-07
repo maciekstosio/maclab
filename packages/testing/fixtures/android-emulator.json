@@ -1,0 +1,9 @@
+{
+  "cmd": "(file) ~/Library/Android/sdk/emulator/source.properties",
+  "code": 0,
+  "stdout": "Pkg.UserSrc=false\nPkg.Revision=37.3.10\nPkg.Path=emulator\nPkg.Desc=Android Emulator\nPkg.BuildId=16970787",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "A file, not a command."
+}

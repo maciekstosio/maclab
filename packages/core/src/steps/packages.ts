@@ -5,6 +5,7 @@
 import type { StepContext, StepDef } from '../types';
 import { PATHS, must, probe } from '../util';
 import { brewCommand, brewRun } from './essentials';
+import { androidSteps, mobileSteps } from './mobile';
 
 export type PackageGroup = 'Mobile' | 'Web' | 'Backend' | 'AI';
 export const PACKAGE_GROUPS: PackageGroup[] = ['Mobile', 'Web', 'Backend', 'AI'];
@@ -122,4 +123,10 @@ function packageStep(p: PackageDef): StepDef {
   };
 }
 
-export const packageSteps: StepDef[] = PACKAGES.map(packageStep);
+/** Mobile first: Xcode and its Simulator, the Homebrew/mise items, then Android (after Java). */
+export const packageSteps: StepDef[] = [
+  ...mobileSteps,
+  ...PACKAGES.filter((p) => p.group === 'Mobile').map(packageStep),
+  ...androidSteps,
+  ...PACKAGES.filter((p) => p.group !== 'Mobile').map(packageStep),
+];

@@ -24,6 +24,13 @@ export interface AdminExecOptions extends ExecOptions {
    * "$MACLAB_SECRETS/<key>". Deleted when the script ends.
    */
   secrets?: Record<string, string>;
+  /**
+   * Answers the script waits for mid-run (a two-factor code): when an output line
+   * matches `when`, `ask()` runs and its answer is written to
+   * "$MACLAB_SECRETS/<file>" (0600), which the script polls for. null: cancelled
+   * (the file gets the word `cancel`).
+   */
+  answers?: { file: string; when: RegExp; ask: () => Promise<string | null> }[];
 }
 
 /** The only way maclab touches the Mac. Real (`system-node`) or mock. */
@@ -149,6 +156,10 @@ export interface StepContext {
   askNewPassword?(account: string): Promise<string | null>;
   /** Asks for this user's own administrator password in maclab's dialog. null: cancelled. */
   askPassword?(reason: string): Promise<string | null>;
+  /** Asks for an Apple ID and its password in maclab's dialog. null: cancelled. */
+  askAppleId?(reason: string): Promise<{ name: string; password: string } | null>;
+  /** Asks for a 6-digit two-factor code. null: cancelled. */
+  askCode?(reason: string): Promise<string | null>;
 }
 
 export interface Guide {
@@ -193,6 +204,8 @@ export interface StepDef {
   password?: boolean;
   /** Installs with Homebrew, which only its owner (an admin) may run. */
   brew?: boolean;
+  /** Its apply asks for an Apple ID, then a two-factor code (simulated as such). */
+  appleId?: boolean;
   /** Its apply first asks for a new password for this account (simulated as such). */
   newPasswordFor?: (choices: Choices) => string;
   check(ctx: StepContext): Promise<CheckResult>;
@@ -249,13 +262,17 @@ export interface StepView {
 export type Prompt =
   | { kind: 'password'; reason: string; error?: string }
   | { kind: 'new-password'; reason: string; account: string; error?: string }
-  | { kind: 'admin-login'; reason: string; name: string; error?: string };
+  | { kind: 'admin-login'; reason: string; name: string; error?: string }
+  /** An Apple ID and its password (xcodes downloads Xcode with it); `name` is the Apple ID. */
+  | { kind: 'apple-id'; reason: string; name: string; error?: string }
+  /** A one-time code (Apple's two-factor code); the answer's `password` holds it. */
+  | { kind: 'code'; reason: string; error?: string };
 
 export interface PromptAnswer {
   password: string;
   /** new-password: the second copy. */
   confirm?: string;
-  /** admin-login: the administrator's account name. */
+  /** admin-login: the administrator's account name. apple-id: the Apple ID. */
   name?: string;
 }
 

@@ -1,0 +1,9 @@
+{
+  "cmd": "(file) ~/Library/Android/sdk/platform-tools/source.properties",
+  "code": 0,
+  "stdout": "Pkg.UserSrc=false\nPkg.Revision=37.0.3\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "A file, not a command."
+}

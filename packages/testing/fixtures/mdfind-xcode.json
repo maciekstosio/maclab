@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/mdfind kMDItemCFBundleIdentifier == \"com.apple.dt.Xcode\"",
+  "code": 0,
+  "stdout": "/Applications/Xcode-27.2.0.app\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}
