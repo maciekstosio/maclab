@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import {
+  AGENT_ACCOUNT,
+  AGENT_CHOICES,
   CONNECT_GUIDE,
   PRESETS,
   RUNNERS,
   SCREEN_TITLES,
   SCREEN_WHY,
+  type AgentChoice,
   type Intent,
   type Override,
   type PresetId,
+  type Prompt,
   type RunnerId,
   type StepStatus,
   type StepView,
@@ -58,6 +62,21 @@ export function App() {
             </li>
           ))}
         </ol>
+        {v.managedScreens.length > 0 && (
+          <>
+            <p className="flow-group">Managed by admin</p>
+            <ol className="flow managed-flow">
+              {v.managedScreens.map((s) => (
+                <li key={s} className={s === v.screen ? 'current' : ''}>
+                  <button type="button" onClick={() => send({ type: 'goto', screen: s })} disabled={v.busy} aria-current={s === v.screen ? 'step' : undefined} data-testid={`nav-${s}`}>
+                    <span className="dot" aria-hidden />
+                    {SCREEN_TITLES[s]}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
         {v.mode !== 'real' && (
           <button type="button" className="dev-toggle" onClick={() => setPanelOpen((o) => !o)} data-testid="panel-toggle">
             {panelOpen ? 'Hide' : 'Show'} overrides
@@ -74,8 +93,9 @@ export function App() {
           </div>
         )}
         <header className="screen-head">
-          <p className="eyebrow">
-            Step {idx + 1} of {v.flow.length}
+          <p className="eyebrow" data-testid="eyebrow">
+            {idx < 0 ? 'Managed by admin · for this whole Mac' : `Step ${idx + 1} of ${v.flow.length}`}
+            {v.role === 'standard' && idx >= 0 && ' · your account'}
           </p>
           <h1>{SCREEN_TITLES[v.screen]}</h1>
           <p className="lede">{SCREEN_WHY[v.screen]}</p>
@@ -89,7 +109,7 @@ export function App() {
       </main>
 
       {panelOpen && v.mode !== 'real' && <OverridePanel v={v} />}
-      {v.prompt && <PasswordDialog reason={v.prompt.reason} simulated={v.mode !== 'real'} />}
+      {v.prompt && <PromptDialog prompt={v.prompt} simulated={v.mode !== 'real'} />}
     </div>
   );
 }
@@ -129,9 +149,33 @@ function Screen({ v }: { v: ViewState }) {
         {v.choices.runner && <Steps v={v} />}
       </>
     );
+  if (v.screen === 'agent')
+    return (
+      <>
+        <Choices
+          options={(Object.keys(AGENT_CHOICES) as AgentChoice[]).map((id) => ({ id, ...AGENT_CHOICES[id] }))}
+          chosen={v.choices.agent}
+          onChoose={(id) => send({ type: 'chooseAgent', agent: id })}
+          disabled={v.busy}
+        />
+        {v.choices.agent === 'create' && <Steps v={v} />}
+        {v.choices.agent === 'self' && <p className="muted">Next: the runner, logins and pairing, all in this account.</p>}
+      </>
+    );
   if (v.screen === 'connect') return <Connect v={v} />;
   if (v.screen === 'ready')
-    return (
+    return v.role === 'admin' && v.choices.agent === 'create' ? (
+      <div className="ready" data-testid="ready">
+        <div className="ready-mark" aria-hidden>
+          ✓
+        </div>
+        <p>
+          <strong>This Mac's part is done.</strong> Now log in as <strong>{AGENT_ACCOUNT}</strong>, on this Mac or over Screen Sharing, and open
+          maclab there to finish: the runner, Claude and Codex logins, and how to connect your phone.
+        </p>
+        <p className="muted">This account stays for managing the Mac. Run maclab here again any time.</p>
+      </div>
+    ) : (
       <div className="ready" data-testid="ready">
         <div className="ready-mark" aria-hidden>
           ✓
@@ -225,6 +269,26 @@ function Steps({ v }: { v: ViewState }) {
           Check again
         </button>
       </div>
+      {v.role === 'standard' && v.steps.some((s) => s.admin || s.managed) && (
+        <div className={`lock ${v.unlockedAs ? 'open' : ''}`} data-testid="lock">
+          <span className="lock-icon" aria-hidden>
+            {v.unlockedAs ? '🔓' : '🔒'}
+          </span>
+          {v.unlockedAs ? (
+            <span>
+              Unlocked: admin changes run as <strong>{v.unlockedAs}</strong> until you quit maclab.
+            </span>
+          ) : (
+            <>
+              <span>Greyed items change the whole Mac, so an administrator manages them.</span>
+              <span className="spacer" />
+              <button type="button" onClick={() => send({ type: 'unlock' })} disabled={v.busy} data-testid="unlock">
+                Unlock…
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <ul>
         {v.steps.map((s) => (
           <StepRow key={s.id} s={s} open={open === s.id} cmds={cmds} busy={v.busy} onToggle={() => setOpen(open === s.id ? null : s.id)} />
@@ -239,14 +303,14 @@ function StepRow({ s, open, cmds, busy, onToggle }: { s: StepView; open: boolean
   const done = st.kind === 'done';
   const na = st.kind === 'done' && !!st.unavailable;
   return (
-    <li className={`step ${na ? 'unavailable' : st.kind}`} data-testid={`step-${s.id}`}>
+    <li className={`step ${na ? 'unavailable' : st.kind}${s.managed ? ' managed' : ''}`} data-testid={`step-${s.id}`}>
       <div className="step-row">
         <StatusIcon s={st} />
         <button type="button" className="step-title" onClick={onToggle} aria-expanded={open}>
           <span className="step-name">
             <strong>{s.title}</strong>
             {s.mode === 'guided' && <span className="tag">you do this</span>}
-            {s.mode === 'auto' && s.admin && s.screen !== 'preset' && <span className="tag">asks for password</span>}
+            {s.mode === 'auto' && s.admin && !s.managed && s.screen !== 'preset' && <span className="tag">asks for password</span>}
           </span>
           <StateLine s={s} />
         </button>
@@ -283,6 +347,12 @@ function StepRow({ s, open, cmds, busy, onToggle }: { s: StepView; open: boolean
 
 function StepAction({ s, busy }: { s: StepView; busy: boolean }) {
   const st = s.status.kind;
+  if (s.managed && st !== 'done')
+    return (
+      <button type="button" onClick={() => send({ type: 'unlock' })} disabled={busy} data-testid={`unlock-${s.id}`}>
+        Unlock
+      </button>
+    );
   if (st === 'failed')
     return (
       <button type="button" onClick={() => send({ type: 'retry', id: s.id })} disabled={busy} data-testid={`retry-${s.id}`}>
@@ -337,6 +407,7 @@ function StateLine({ s }: { s: StepView }) {
 
 function pillKind(s: StepView): string {
   const st = s.status;
+  if (s.managed && st.kind !== 'done') return 'muted';
   if (st.kind === 'done') return st.unavailable ? 'muted' : 'ok';
   if (st.kind === 'failed') return 'bad';
   if (st.kind === 'running' || st.kind === 'queued' || st.kind === 'checking') return 'busy';
@@ -345,6 +416,7 @@ function pillKind(s: StepView): string {
 
 function pillText(s: StepView): string {
   const st = s.status;
+  if (s.managed && st.kind !== 'done') return 'Managed by admin';
   if (st.kind === 'done') return st.unavailable ? 'Not available' : 'Done';
   if (st.kind === 'failed') return 'Failed';
   if (st.kind === 'running') return 'Working';
@@ -357,14 +429,16 @@ function pillText(s: StepView): string {
 function summary(v: ViewState): string {
   const na = v.steps.filter((s) => s.status.kind === 'done' && s.status.unavailable).length;
   const done = v.steps.filter((s) => s.status.kind === 'done').length - na;
-  const open = v.steps.filter((s) => s.status.kind !== 'done');
+  const managed = v.steps.filter((s) => s.managed && s.status.kind !== 'done').length;
+  const open = v.steps.filter((s) => s.status.kind !== 'done' && !s.managed);
   const mine = open.filter((s) => s.mode !== 'auto').length;
   const auto = open.length - mine;
   const verb = v.screen === 'preset' ? 'to change' : 'to install';
   const parts = [
     auto ? `${auto} ${verb}` : null,
     mine ? `${mine} for you` : null,
-    open.length === 0 ? 'All done' : done ? `${done} already done` : null,
+    open.length === 0 && !managed ? 'All done' : done ? `${done} already done` : null,
+    managed ? `${managed} managed by admin` : null,
     na ? `${na} not available` : null,
   ];
   const admin = v.steps.some((s) => s.admin && s.mode === 'auto' && s.status.kind !== 'done');
@@ -395,11 +469,18 @@ function statusText(s: StepStatus): string {
 
 function Footer({ v }: { v: ViewState }) {
   const idx = v.flow.indexOf(v.screen);
-  const visible = (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner);
-  const pending = visible && v.steps.some((s) => s.mode === 'auto' && s.status.kind !== 'done');
-  const autoTodo = v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done').length;
+  const visible =
+    (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner) && (v.screen !== 'agent' || v.choices.agent === 'create');
+  const autoTodo = v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed).length;
+  const pending = visible && autoTodo > 0;
   const applyLabel =
-    v.screen === 'preset' ? `Apply ${autoTodo} change${autoTodo === 1 ? '' : 's'}` : v.screen === 'runner' ? 'Get it' : `Install ${autoTodo}`;
+    v.screen === 'preset'
+      ? `Apply ${autoTodo} change${autoTodo === 1 ? '' : 's'}`
+      : v.screen === 'runner'
+        ? 'Get it'
+        : v.screen === 'agent'
+          ? 'Create account'
+          : `Install ${autoTodo}`;
   return (
     <footer className="footer">
       {v.message && <span className="message">{v.message}</span>}
@@ -422,7 +503,7 @@ function Footer({ v }: { v: ViewState }) {
         </button>
       ) : (
         <button type="button" className="primary" onClick={() => send({ type: 'next' })} disabled={!v.canNext} data-testid="next">
-          {v.screen === 'connect' ? 'Ready!' : 'Next'}
+          {idx < 0 ? 'Back to setup' : v.screen === 'connect' ? 'Ready!' : 'Next'}
         </button>
       )}
     </footer>
@@ -483,10 +564,26 @@ function Connect({ v }: { v: ViewState }) {
   );
 }
 
-function PasswordDialog({ reason, simulated }: { reason: string; simulated: boolean }) {
+function PromptDialog({ prompt, simulated }: { prompt: Prompt; simulated: boolean }) {
   const [pw, setPw] = useState('');
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  const [confirm, setConfirm] = useState('');
+  const [name, setName] = useState(prompt.kind === 'admin-login' ? prompt.name : '');
+  const first = useRef<HTMLInputElement>(null);
+  const password = useRef<HTMLInputElement>(null);
+  // A refused answer comes back as the same prompt with an error: start the password again.
+  useEffect(() => {
+    setPw('');
+    setConfirm('');
+    (prompt.kind === 'admin-login' && prompt.name ? password : first).current?.focus();
+  }, [prompt]);
+  const title =
+    prompt.kind === 'new-password' ? `Password for "${prompt.account}"` : prompt.kind === 'admin-login' ? 'Unlock with an administrator' : 'Administrator password';
+  const text =
+    prompt.kind === 'new-password'
+      ? `Choose a password for the new "${prompt.account}" account (at least 8 characters). You'll use it to log in as ${prompt.account}.`
+      : prompt.kind === 'admin-login'
+        ? `Enter an administrator's name and password to ${prompt.reason}. maclab keeps them in memory until you quit.`
+        : `maclab needs your password to ${prompt.reason}.`;
   return (
     <div className="scrim">
       <form
@@ -495,19 +592,45 @@ function PasswordDialog({ reason, simulated }: { reason: string; simulated: bool
         aria-labelledby="pw-title"
         onSubmit={(e) => {
           e.preventDefault();
-          send({ type: 'submitPassword', password: pw });
+          send({ type: 'submitPassword', password: pw, ...(prompt.kind === 'new-password' ? { confirm } : {}), ...(prompt.kind === 'admin-login' ? { name } : {}) });
         }}
       >
-        <h2 id="pw-title">Administrator password</h2>
-        <p>maclab needs your password to {reason}.</p>
-        <input ref={ref} type="password" value={pw} onChange={(e) => setPw(e.target.value)} aria-label="Password" data-testid="password" />
-        {simulated && <p className="muted small">Simulated: any password works; "wrong" fails. Nothing is sent anywhere.</p>}
+        <h2 id="pw-title">{title}</h2>
+        <p>{text}</p>
+        {prompt.kind === 'admin-login' && (
+          <input ref={first} type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label="Administrator name" placeholder="Name" autoComplete="username" data-testid="admin-name" />
+        )}
+        <input
+          ref={(el) => {
+            password.current = el;
+            if (prompt.kind !== 'admin-login') first.current = el;
+          }}
+          type="password"
+          value={pw}
+          onChange={(e) => setPw(e.target.value)}
+          aria-label="Password"
+          placeholder={prompt.kind === 'password' ? undefined : 'Password'}
+          data-testid="password"
+        />
+        {prompt.kind === 'new-password' && (
+          <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="Confirm password" placeholder="Again, to confirm" data-testid="password-confirm" />
+        )}
+        {prompt.error && (
+          <p className="dialog-error" role="alert" data-testid="prompt-error">
+            {prompt.error}
+          </p>
+        )}
+        {simulated && (
+          <p className="muted small">
+            Simulated: {prompt.kind === 'new-password' ? 'nothing is created.' : 'any password works; "wrong" fails.'} Nothing is sent anywhere.
+          </p>
+        )}
         <div className="dialog-actions">
-          <button type="button" className="ghost" onClick={() => send({ type: 'cancelPrompt' })}>
+          <button type="button" className="ghost" onClick={() => send({ type: 'cancelPrompt' })} data-testid="password-cancel">
             Cancel
           </button>
           <button type="submit" className="primary" data-testid="password-ok">
-            OK
+            {prompt.kind === 'admin-login' ? 'Unlock' : 'OK'}
           </button>
         </div>
       </form>

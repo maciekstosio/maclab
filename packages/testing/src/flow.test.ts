@@ -305,8 +305,10 @@ describe('standard user', () => {
   });
 
   test('cancelling Unlock leaves things managed', async () => {
+    // A saved machine-wide screen isn't resumed: standard users start in their wizard.
     const { engine, view, step } = await setup('fresh', { role: 'standard', password: null, state: { screen: 'essentials', choices: { preset: null, runner: null } } });
-    expect(view().screen).toBe('essentials');
+    expect(view().screen).toBe('runner');
+    await engine.dispatch({ type: 'goto', screen: 'essentials' });
     await engine.dispatch({ type: 'unlock' });
     expect(view().unlockedAs).toBeNull();
     expect(step('tool.gh').managed).toBe(true);

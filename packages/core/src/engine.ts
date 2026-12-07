@@ -156,7 +156,8 @@ export class Engine {
       this.screen = saved.screen;
       this.choices = { ...EMPTY_CHOICES, ...saved.choices };
     }
-    if (!saved || !this.reachable(this.screen)) this.screen = this.flow[0]!;
+    // Resume inside this user's wizard; anything else starts at its first screen.
+    if (!saved || !this.flow.includes(this.screen)) this.screen = this.flow[0]!;
     if (this.simulated) await this.checkAll();
     await this.enter(this.screen);
   }

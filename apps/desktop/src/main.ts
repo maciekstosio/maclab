@@ -36,7 +36,7 @@ app.whenReady().then(async () => {
     return;
   }
 
-  const engine = new Engine(systemFor(opts.mode), { mode: opts.mode, overrides: opts.overrides, speed: opts.speed });
+  const engine = new Engine(systemFor(opts.mode), { mode: opts.mode, overrides: opts.overrides, speed: opts.speed, role: opts.role ?? undefined });
 
   const win = new BrowserWindow({
     width: 1040,
