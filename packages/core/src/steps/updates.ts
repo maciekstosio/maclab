@@ -1,20 +1,9 @@
-// Updates: what's pending, read from caches and local queries (cheap, nothing installed).
+// Updates: outdated Homebrew packages and mise tools (local queries, nothing installed).
+// macOS updates are yours, in System Settings → Software Update (SPEC §11.2).
 // Nothing updates by itself: each row has its own button.
 import type { StepDef } from '../types';
 import { PATHS, must, probe } from '../util';
 import { brewCommand, brewRun } from './essentials';
-
-/** Titles in `defaults read …SoftwareUpdate RecommendedUpdates` (the last scan's result, an old-style plist array). */
-export function parseRecommendedUpdates(text: string): string[] {
-  const items = text.split(/\}\s*,?/).filter((b) => b.includes('='));
-  return items.map((b) => {
-    const name = /"Display Name"\s*=\s*"?([^";\n]+)"?;/.exec(b)?.[1]?.trim();
-    const version = /"Display Version"\s*=\s*"?([^";\n]+)"?;/.exec(b)?.[1]?.trim();
-    const id = /Identifier\s*=\s*"?([^";\n]+)"?;/.exec(b)?.[1]?.trim();
-    const title = name ?? id ?? 'Update';
-    return version && !title.includes(version) ? `${title} ${version}` : title;
-  });
-}
 
 interface BrewOutdated {
   formulae?: { name: string; installed_versions?: string[]; current_version?: string }[];
@@ -49,38 +38,10 @@ function outdated(list: string[]): string {
   return `${list.length} outdated: ${list.slice(0, 3).join(', ')}${list.length > 3 ? ', …' : ''}`;
 }
 
-const SOFTWARE_UPDATE = 'x-apple.systempreferences:com.apple.Software-Update-Settings.extension';
 /** brew outdated would otherwise update Homebrew itself first. */
 const NO_AUTO_UPDATE = { HOMEBREW_NO_AUTO_UPDATE: '1' };
 
 export const updateSteps: StepDef[] = [
-  {
-    id: 'update.macos',
-    screen: 'updates',
-    title: 'macOS updates',
-    why: 'Security fixes and new macOS versions (Command Line Tools updates show up here too). System Settings installs them with an authenticated restart, so a FileVault Mac comes back unlocked.',
-    mode: 'guided',
-    commands: () => [`${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} RecommendedUpdates`, `${PATHS.defaults} read ${PATHS.softwareUpdatePrefs} LastSuccessfulDate`],
-    guide: {
-      instructions: [
-        'Open System Settings → General → Software Update.',
-        'Install the updates it lists. The Mac restarts and comes back by itself, unlocked even with FileVault on.',
-        'Do it when nobody is using the runner: running agents stop during the restart.',
-      ],
-      settingsUrl: SOFTWARE_UPDATE,
-      openLabel: 'Open Software Update',
-    },
-    async check(ctx) {
-      const [list, last] = await Promise.all([
-        probe(ctx, PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'RecommendedUpdates']),
-        probe(ctx, PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'LastSuccessfulDate']),
-      ]);
-      const pending = list.code === 0 ? parseRecommendedUpdates(list.stdout) : [];
-      if (pending.length) return { ok: false, detail: `${pending.length} pending: ${pending.join(', ')}` };
-      const date = last.code === 0 ? /\d{4}-\d{2}-\d{2}/.exec(last.stdout)?.[0] : undefined;
-      return { ok: true, detail: date ? `Up to date (checked ${date})` : 'Up to date' };
-    },
-  },
   {
     id: 'update.brew',
     screen: 'updates',

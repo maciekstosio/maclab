@@ -2,7 +2,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CLI_HELP, Engine, parseCli, type CliOptions, type Intent, type System } from '@maclab/core';
+import { CLI_HELP, Engine, choiceIntents, parseCli, type CliOptions, type Intent, type System } from '@maclab/core';
 import { NodeSystem, ReadOnlySystem } from '@maclab/system-node';
 import { NullSystem } from '@maclab/testing';
 
@@ -53,7 +53,8 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({
     show: !startedHidden,
     width: 1040,
-    height: 740,
+    // Agents: MACLAB_SCREENSHOT_HEIGHT=1400 captures long screens (the Doctor) whole.
+    height: Number(process.env.MACLAB_SCREENSHOT_HEIGHT) || 740,
     minWidth: 760,
     minHeight: 560,
     title: 'maclab',
@@ -109,6 +110,7 @@ app.whenReady().then(async () => {
   });
 
   await engine.start();
+  for (const i of choiceIntents(opts.choices)) await engine.dispatch(i);
   if (opts.screen) await engine.dispatch({ type: 'goto', screen: opts.screen });
   await win.loadFile(join(app.getAppPath(), 'dist', 'renderer', 'index.html'), { query: opts.panel ? { panel: '1' } : {} });
 

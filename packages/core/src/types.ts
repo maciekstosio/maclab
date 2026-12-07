@@ -86,6 +86,8 @@ export type PresetId = 'gui-host' | 'secure';
 export type RunnerId = 'orca' | 't3code';
 /** create: a standard `agent` account runs the AI tools. self: this account does everything. */
 export type AgentChoice = 'create' | 'self';
+/** Who logs in automatically after a restart (GUI host): the agent account, or the admin running setup. */
+export type LoginAs = 'agent' | 'me';
 /** admin: in the admin group (manages the Mac). standard: everyone else. */
 export type Role = 'admin' | 'standard';
 export const ROLES: Role[] = ['admin', 'standard'];
@@ -127,6 +129,8 @@ export interface Choices {
   preset: PresetId | null;
   runner: RunnerId | null;
   agent: AgentChoice | null;
+  /** null: agent if one is created, else this account. */
+  loginAs?: LoginAs | null;
 }
 
 export interface StepContext {
@@ -164,8 +168,8 @@ export type StepMode = 'auto' | 'guided' | 'action' | 'info';
 export interface StepDef {
   id: string;
   screen: ScreenId;
-  /** Also shown on these screens (the Doctor lists setup steps that should still hold). */
-  alsoOn?: ScreenId[];
+  /** Also shown on these screens (the Doctor lists setup steps that should still hold); may depend on the choices. */
+  alsoOn?: ScreenId[] | ((choices: Choices) => ScreenId[]);
   title: string;
   why: string;
   /** The state after maclab (or you) did it, for "Now → After" ("Never sleeps"). */
@@ -190,6 +194,16 @@ export interface StepDef {
   actionLabel?: string;
   /** Re-check every few seconds while visible. Default: every step that isn't `auto`. Off for slow checks (brew outdated). */
   poll?: boolean;
+  /** A choice shown in the step's row (which account logs in automatically). null: none here. */
+  choice?(choices: Choices, sys: System, role: Role): StepChoice | null;
+  /** The choices after picking `value` from `choice`. */
+  choose?(choices: Choices, value: string): Partial<Choices>;
+}
+
+export interface StepChoice {
+  label: string;
+  options: { id: string; label: string }[];
+  value: string;
 }
 
 export interface StepView {
@@ -212,6 +226,7 @@ export interface StepView {
   log: string[];
   guide?: Guide;
   actionLabel?: string;
+  choice: StepChoice | null;
 }
 
 /**
@@ -275,6 +290,8 @@ export type Intent =
   | { type: 'chooseRunner'; runner: RunnerId }
   | { type: 'chooseAgent'; agent: AgentChoice }
   | { type: 'unlock' }
+  /** Picks an option of a step's `choice`. */
+  | { type: 'choose'; id: string; value: string }
   | { type: 'applyAll' }
   | { type: 'runStep'; id: string }
   | { type: 'retry'; id: string }

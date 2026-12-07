@@ -465,6 +465,35 @@ h1 {
 .step-body {
   padding: 0 14px 12px 44px;
 }
+.step-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 10px 44px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.segmented button {
+  border: 0;
+  border-radius: 0;
+  padding: 3px 10px;
+  font-size: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
 .step-body p {
   margin: 0 0 8px;
 }

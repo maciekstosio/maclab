@@ -1,8 +1,0 @@
-{
-  "cmd": "/usr/bin/defaults read /Library/Preferences/com.apple.SoftwareUpdate LastSuccessfulDate",
-  "code": 0,
-  "stdout": "2026-12-06 16:26:43 +0000\n",
-  "stderr": "",
-  "source": "real",
-  "macos": "27.2.1"
-}

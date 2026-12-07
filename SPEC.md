@@ -100,7 +100,7 @@ Per-item mechanics (verify each during implementation):
 | Firewall | `socketfilterfw --getglobalstate` (+ `--getstealthmode`) | auto, sudo: `--setglobalstate on` |
 | Screensaver | `defaults -currentHost read com.apple.screensaver idleTime` (per user: agent's Doctor fixes its own) | auto: set `0` |
 | FileVault | `fdesetup status` | **guided** (Privacy & Security → FileVault) |
-| Automatic login | `defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser` (any account counts; which one is §11.3) | **guided** (Users & Groups) |
+| Automatic login | `defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser` must be the chosen account (§11.3); a standard user accepts any | **guided** (Users & Groups) |
 
 Sudo items are batched into **one** password prompt per screen
 (`osascript … with administrator privileges` running a single generated
@@ -192,7 +192,8 @@ Choose one: **Orca** or **T3 Code** (cards with one-line descriptions).
 On **Get it**: resolve latest GitHub release → download (progress) → verify
 checksum → install to `/Applications` (admin) or `~/Applications` (standard
 user, no admin needed) → register to open at login → launch. The check counts
-an app in `/Applications` as installed for anyone, then looks in `~/Applications`.
+an app in `/Applications` as installed for anyone, then looks in `~/Applications`;
+a beta build (`T3 Code (Beta).app`) counts too.
 
 | | Orca | T3 Code |
 |---|---|---|
@@ -269,11 +270,13 @@ literal commands, shown in the UI under **Show commands** so nothing is hidden.
 
 Each step has `id`, `screen`, `title`, `why`, `mode`, optional `dependsOn`,
 `appliesTo(choices)`, `commands(choices, sys, role)` (displayed), `check()`,
-`apply()`, `guide`. `alsoOn: ScreenId[]` shows a step on other screens too (the
+`apply()`, `guide`. `alsoOn: ScreenId[] | (choices) => ScreenId[]` shows a step on other screens too (the
 Doctor re-lists setup steps that should still hold); there it appears only if its
 own screen is one this user has (wizard, managed or dashboard), so an admin who
 handed the runner to `agent` sees no runner or logins. `poll: false` keeps a slow
-check (brew outdated) out of the 3 s polling. Flags: `admin` (needs admin rights), `password` (its apply
+check (brew outdated) out of the 3 s polling. `choice(choices, sys, role)` puts a small
+choice in the step's row (`StepView.choice`; intent `choose {id, value}`; `choose()`
+returns the new choices) — used for who logs in after a restart. Flags: `admin` (needs admin rights), `password` (its apply
 asks for the admin password), `brew` (installs with Homebrew), `newPasswordFor`
 (asks for a new account's password first). Steps get a `StepContext` with the
 `role` and, for applies, `askNewPassword` / `askPassword` (maclab's prompts).
@@ -339,7 +342,7 @@ launched from Finder has no shell PATH.
 
 ### 4.3 Persistence & logs
 
-- `~/.config/maclab/state.json` — `{version: 3, screen, choices: {preset, runner, agent}, setupDone}`;
+- `~/.config/maclab/state.json` — `{version: 3, screen, choices: {preset, runner, agent, loginAs?}, setupDone}`;
   after setup opens on the Doctor, before it resumes on `screen` if that is in
   the user's wizard. Versions 1–2 still load (agent not chosen, setup not done).
   Hybrid and test modes use `hybrid-state.json` / `test-state.json` (test mode
@@ -524,11 +527,11 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
   still as the preset set them (updates can reset them), free disk space,
   **who is logged in right now** (console user, other GUI sessions, SSH).
   Each problem has a **Fix** where maclab can fix it.
-- **Updates**: pending macOS updates, outdated Homebrew packages, Xcode, mise
-  runtimes. Nothing is updated automatically; each on a button press. maclab
-  turns off automatic macOS update installs (so an unexpected restart can't
-  lock a FileVault Mac); installs go through System Settings' authenticated
-  restart for now (maclab's own `fdesetup authrestart` install is deferred, below).
+- **Updates**: outdated Homebrew packages, Xcode, mise runtimes. Nothing is
+  updated automatically; each on a button press. macOS updates are not in
+  maclab: you install them in System Settings → Software Update (its restart
+  keeps FileVault unlocked). maclab turns off automatic macOS update installs
+  (so an unexpected restart can't lock a FileVault Mac).
 - **Packages**: built-in groups — **Mobile** (Xcode via xcodes, simulators,
   CocoaPods, watchman, fastlane, Java + Android SDK), **Web** (Node/pnpm/Bun
   via mise, colima), **Backend** (databases, colima…), **AI** (CLIs and local
@@ -551,13 +554,12 @@ Implemented (M2):
   AutomaticallyInstallMacOSUpdates -bool false`; a missing key counts as on, the
   macOS default; the key is absent on a fresh macOS 26.6.2 VM). Each row's **Fix** is the step's
   own apply / Open / action; **Fix all** = Apply all (auto steps only).
-- **Updates**, all on a button press: `update.macos` reads the last scan's
-  `RecommendedUpdates` + `LastSuccessfulDate` and is guided to System Settings →
-  Software Update, whose install does an authenticated restart (a FileVault Mac
-  comes back unlocked); `update.brew` (`brew outdated --json=v2` with
+- **Updates**, all on a button press: `update.brew` (`brew outdated --json=v2` with
   `HOMEBREW_NO_AUTO_UPDATE=1`; **Upgrade all** = `brew upgrade`, as Homebrew's
   owner after Unlock); `update.mise` (`mise outdated --json` / `mise upgrade`, per
-  user). Command Line Tools updates appear among the macOS updates.
+  user). **No macOS row** (decided 2026-12-07): you install macOS updates yourself in
+  System Settings → Software Update, which restarts with FileVault unlocked;
+  maclab only makes sure macOS doesn't install them by itself (Doctor).
 - **Menu bar** (GUI): a template `Tray` icon (`apps/desktop/assets/trayTemplate*.png`,
   drawn by `scripts/tray-icon.ts`); click opens the window, right-click: Open /
   Quit; closing the window hides it. Start at login (`setLoginItemSettings`,
@@ -566,16 +568,20 @@ Implemented (M2):
 - TUI: `d` Doctor, `p` Updates, `w` wizard; `a` is Fix all on the Doctor.
 
 Deferred:
-- Installing macOS updates from maclab (`softwareupdate --install` +
-  `fdesetup authrestart`): on Apple silicon softwareupdate needs the volume
-  owner's password on stdin, and a wrong move restarts the Mac — risky to test.
-  System Settings does the same authenticated restart today.
+- Not planned: installing or listing macOS updates in maclab (on Apple silicon
+  `softwareupdate --install` needs the volume owner's password on stdin, and a
+  wrong move restarts the Mac). Software Update does it with an authenticated restart.
 - Xcode updates: M3 (via xcodes). `brew outdated` may refresh Homebrew's package
   index cache (and `mise outdated` its version cache) — nothing installed changes.
 - Packages, Settings and Accounts sections.
 
-### 11.3 Later
+### 11.3 After a restart
 
-- After-restart behaviour as a preset choice: GUI host logs in as agent
-  automatically; Secure waits for you to log in over Screen Sharing (needs
-  Tailscale up before login — to verify).
+- **GUI host** (FileVault off): one account logs in automatically. With an agent
+  account the admin picks which, in the Automatic login row (agent screen and
+  Doctor): **agent** (default — the runner and AI tools are there) or **you**.
+  `choices.loginAs`; the check wants that account. Setting it stays guided
+  (Users & Groups needs that account's password).
+- **Secure** (FileVault on): no automatic login is possible, so nothing to
+  choose; you log in over Screen Sharing after unlocking (Tailscale before
+  login — to verify).

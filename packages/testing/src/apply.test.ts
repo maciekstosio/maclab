@@ -386,9 +386,4 @@ describe('updates', () => {
     expect(sys.calls).toEqual([`${PATHS.mise} upgrade`]);
   });
 
-  test('macOS: no install from maclab; the guide opens Software Update', () => {
-    const step = ALL_STEPS.find((s) => s.id === 'update.macos')!;
-    expect(step.apply).toBeUndefined();
-    expect(step.guide!.settingsUrl).toBe('x-apple.systempreferences:com.apple.Software-Update-Settings.extension');
-  });
 });

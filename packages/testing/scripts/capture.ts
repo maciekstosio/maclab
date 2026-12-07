@@ -67,8 +67,6 @@ const COMMANDS: Record<string, [string, string[]]> = {
   'pgrep-orca': [PATHS.pgrep, ['-x', 'Orca']],
   'pgrep-t3code': [PATHS.pgrep, ['-x', 'T3 Code']],
   // Updates: cached / local queries.
-  'softwareupdate-recommended': [PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'RecommendedUpdates']],
-  'softwareupdate-lastsuccessful': [PATHS.defaults, ['read', PATHS.softwareUpdatePrefs, 'LastSuccessfulDate']],
   'brew-outdated': [PATHS.brew, ['outdated', '--json=v2']],
   'mise-outdated': [PATHS.mise, ['outdated', '--json']],
   // Read-only, but slow and asks Apple's servers: lists available updates.

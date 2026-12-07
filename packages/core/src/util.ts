@@ -120,8 +120,6 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
         a === '-currentHost read com.apple.screensaver idleTime' ||
         a === 'read /Library/Preferences/com.apple.loginwindow autoLoginUser' ||
         a === 'read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString' ||
-        a === `read ${PATHS.softwareUpdatePrefs} RecommendedUpdates` ||
-        a === `read ${PATHS.softwareUpdatePrefs} LastSuccessfulDate` ||
         a === `read ${PATHS.softwareUpdatePrefs} AutomaticallyInstallMacOSUpdates` ||
         bundleExecutable
       );
