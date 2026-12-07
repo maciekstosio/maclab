@@ -62,7 +62,9 @@ Steps on those screens still gate the agent's steps through `dependsOn`
 
 Every screen: title, short "why", the items, and a footer with **Back**,
 **Skip** (when skipping is safe), and **Next** (enabled when the screen's
-checks pass). On re-run, completed items render greyed with a ✓ and a tooltip
+checks pass). **Finish** on Ready ends the wizard: from then on maclab opens on
+the dashboard's **Doctor** (§11.2); the wizard stays reachable from the sidebar
+(TUI `w`). On re-run, completed items render greyed with a ✓ and a tooltip
 ("Done — checked just now: FileVault is off").
 
 ### 3.1 Preset
@@ -96,9 +98,9 @@ Per-item mechanics (verify each during implementation):
 | Sleep | `pmset -g` → `sleep 0` | auto, sudo: `pmset -a sleep 0 disksleep 0` |
 | Restart after power fail | `pmset -g` → `autorestart 1` | auto, sudo: `pmset -a autorestart 1` |
 | Firewall | `socketfilterfw --getglobalstate` (+ `--getstealthmode`) | auto, sudo: `--setglobalstate on` |
-| Screensaver | `defaults -currentHost read com.apple.screensaver idleTime` | auto: set `0` |
+| Screensaver | `defaults -currentHost read com.apple.screensaver idleTime` (per user: agent's Doctor fixes its own) | auto: set `0` |
 | FileVault | `fdesetup status` | **guided** (Privacy & Security → FileVault) |
-| Automatic login | `defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser` | **guided** (Users & Groups) |
+| Automatic login | `defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser` must be the chosen account (§11.3); a standard user accepts any | **guided** (Users & Groups) |
 
 Sudo items are batched into **one** password prompt per screen
 (`osascript … with administrator privileges` running a single generated
@@ -167,6 +169,15 @@ Two cards: **Create an `agent` account (recommended)** — "AI tools run in a
 standard account; this admin account stays for management" — and **Use this
 account** (single-user, as before). Stored as `choices.agent: 'create' | 'self'`.
 
+**Its name** is `agent` unless the admin types another under the cards
+(`choices.agentName`, null = `agent`; intent `nameAgent`; GUI field, TUI `e`,
+`--choose agentName=<name>`). Accepted: a macOS short name — lowercase letters,
+digits, `.` `_` `-`, starting with a letter, up to 32; not a reserved name
+(root, admin, daemon, nobody, guest…) and not your own account. The full name
+is the short name capitalised. Naming an account that already exists as a
+standard user makes maclab use it (the check passes; nothing is created).
+Below, `agent` stands for the chosen name.
+
 | | |
 |---|---|
 | Step | `account.agent` (auto, admin) — only with `create` |
@@ -190,7 +201,8 @@ Choose one: **Orca** or **T3 Code** (cards with one-line descriptions).
 On **Get it**: resolve latest GitHub release → download (progress) → verify
 checksum → install to `/Applications` (admin) or `~/Applications` (standard
 user, no admin needed) → register to open at login → launch. The check counts
-an app in `/Applications` as installed for anyone, then looks in `~/Applications`.
+an app in `/Applications` as installed for anyone, then looks in `~/Applications`;
+a beta build (`T3 Code (Beta).app`) counts too.
 
 | | Orca | T3 Code |
 |---|---|---|
@@ -267,7 +279,13 @@ literal commands, shown in the UI under **Show commands** so nothing is hidden.
 
 Each step has `id`, `screen`, `title`, `why`, `mode`, optional `dependsOn`,
 `appliesTo(choices)`, `commands(choices, sys, role)` (displayed), `check()`,
-`apply()`, `guide`. Flags: `admin` (needs admin rights), `password` (its apply
+`apply()`, `guide`. `alsoOn: ScreenId[] | (choices) => ScreenId[]` shows a step on other screens too (the
+Doctor re-lists setup steps that should still hold); there it appears only if its
+own screen is one this user has (wizard, managed or dashboard), so an admin who
+handed the runner to `agent` sees no runner or logins. `poll: false` keeps a slow
+check (brew outdated) out of the 3 s polling. `choice(choices, sys, role)` puts a small
+choice in the step's row (`StepView.choice`; intent `choose {id, value}`; `choose()`
+returns the new choices) — used for who logs in after a restart. Flags: `admin` (needs admin rights), `password` (its apply
 asks for the admin password), `brew` (installs with Homebrew), `newPasswordFor`
 (asks for a new account's password first). Steps get a `StepContext` with the
 `role` and, for applies, `askNewPassword` / `askPassword` (maclab's prompts).
@@ -279,14 +297,19 @@ admin", skipped by Apply, with an **Unlock** button.
 - `auto` — maclab applies it. `admin: true` steps without `apply` are batched:
   their `commands()` run as **one** admin script (one password prompt).
 - `guided` — the person does it (System Settings / an app); maclab checks.
-- `action` — runs when its button is pressed (Claude/Codex logins).
+- `action` — runs when its button is pressed (Claude/Codex logins, upgrades).
+- `info` — maclab only reports it (who is logged in, free disk space); no apply.
 
 Statuses: `unknown | checking | done | missing | queued | running(phase, progress) | failed(reason)`.
 A step is done only if its `check()` passes now; failures stay visible until it does.
 
 The **engine** owns screens, statuses, logs, sudo batching, dependency waits
-("Needs Homebrew first"), polling of guided/action steps (3 s) on the visible
-screen, the password prompt, and `state.json`. UIs render one `ViewState` and
+("Needs Homebrew first"; Apply all runs a screen's steps in dependency order),
+polling of guided/action/info steps (3 s) on the visible screen, the password
+prompt, and `state.json`. `StepView.screen` is the step's own screen (the Doctor
+groups by it). `ViewState.dashboard` lists the dashboard's screens and
+`setupDone` says the wizard was finished; a dashboard screen has no Next/Skip,
+and `next` on Ready finishes setup. UIs render one `ViewState` and
 send `Intent`s (`choosePreset`, `chooseRunner`, `chooseAgent`, `applyAll`,
 `runStep`, `retry`, `open`, `refresh`, `next`, `back`, `skip`, `goto`, `unlock`,
 `submitPassword`, `cancelPrompt`).
@@ -328,9 +351,9 @@ launched from Finder has no shell PATH.
 
 ### 4.3 Persistence & logs
 
-- `~/.config/maclab/state.json` — `{version: 2, screen, choices: {preset, runner, agent}}`;
-  resumes there if that screen is in the user's wizard. Version 1 files still
-  load (agent not chosen).
+- `~/.config/maclab/state.json` — `{version: 3, screen, choices: {preset, runner, agent, loginAs?, agentName?}, setupDone}`;
+  after setup opens on the Doctor, before it resumes on `screen` if that is in
+  the user's wizard. Versions 1–2 still load (agent not chosen, setup not done).
   Hybrid and test modes use `hybrid-state.json` / `test-state.json` (test mode
   keeps it in memory).
 - Per-step logs are kept in memory (last 200 lines) and shown in the UI.
@@ -359,8 +382,10 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 - **Hybrid isolation:** `ReadOnlySystem` runs only commands on an exact
   allowlist (`isReadOnlyCommand` in `util.ts`: `pmset -g`, `--version`,
   `status`, `defaults read`, `nc -z` on localhost, `id -Gn`, `dscl . -read
-  /Users/agent UniqueID`, `dseditgroup -o checkmember -m agent admin`,
-  `open -a <app>`…), refuses
+  /Users/<name> UniqueID`, `dseditgroup -o checkmember -m <name> admin|access groups`
+  for a valid account name,
+  `stat -f %Su /dev/console`, `who`, `df -k /`, `pgrep -x <name>`,
+  `brew outdated --json=v2`, `mise outdated --json`, `open -a <app>`…), refuses
   admin, downloads and writes (except its own state file), and records refusals.
   Opening System Settings / apps is real in hybrid — it changes nothing.
 - **Test isolation:** `NullSystem` touches nothing; any command it gets is a
@@ -407,7 +432,8 @@ Layers, cheapest first (`bun test packages`):
   commands and public fetches, redacts (emails, UUIDs, tailnet names, IPs,
   user/host names) and writes JSON. Review the diff before committing.
 - **GUI:** `bun --cwd apps/desktop scripts/drive.ts` drives the real Electron
-  app (test mode) with Playwright and writes `.shots/drive-*.png`.
+  app (test mode) with Playwright through the wizard, Finish, Doctor and Updates
+  (also as a standard user) and writes `.shots/drive-*.png`.
   Single screens: `MACLAB_SCREENSHOT=out.png electron apps/desktop --test --as done --screen connect`.
 - **TUI:** `maclab --test --as flaky --screen essentials --print`.
 - **Real machine:** `bun run e2e` (`packages/testing/e2e/`). Clones a clean
@@ -445,6 +471,8 @@ Layers, cheapest first (`bun test packages`):
   Each user runs their own maclab; admin-level items are greyed out for
   standard users, with Unlock (admin password). Agents get runtimes and tools
   through mise (no sudo); Homebrew stays admin-only. See §11.
+- **The agent account's name is editable**, `agent` by default (2026-12-07). See §3.4a.
+- **Xcode via xcodes, signed in through maclab's own dialog** (2026-12-07). See §11.2 Packages.
 
 ## 9. Milestones
 
@@ -457,7 +485,9 @@ Layers, cheapest first (`bun test packages`):
   for admin actions (§11.1). Engine, GUI, TUI and tests done; VM e2e for the
   agent's part and real-Mac verification of sysadminctl + AppleScript
   credentials remain.
-- **M2 — Dashboard:** Doctor, Updates, menu bar icon, GUI + TUI (§11.2).
+- **M2 — Dashboard (in progress):** Doctor, Updates, menu bar icon, GUI + TUI
+  (§11.2) — engine, both UIs and tests done. Remaining: start at login (needs
+  packaging, issue #1), real-Mac check of the update rows, Xcode (M3).
 - **M3 — Packages:** built-in groups Mobile / Web / Backend / AI.
 - **M4 — Settings per account.**
 
@@ -509,21 +539,73 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
   still as the preset set them (updates can reset them), free disk space,
   **who is logged in right now** (console user, other GUI sessions, SSH).
   Each problem has a **Fix** where maclab can fix it.
-- **Updates**: pending macOS updates, outdated Homebrew packages, Xcode, mise
-  runtimes. Nothing is updated automatically; each on a button press. maclab
-  turns off automatic macOS update installs (so an unexpected restart can't
-  lock a FileVault Mac); with FileVault on, installing uses `fdesetup authrestart`.
+- **Updates**: outdated Homebrew packages, Xcode, mise runtimes. Nothing is
+  updated automatically; each on a button press. macOS updates are not in
+  maclab: you install them in System Settings → Software Update (its restart
+  keeps FileVault unlocked). maclab turns off automatic macOS update installs
+  (so an unexpected restart can't lock a FileVault Mac).
 - **Packages**: built-in groups — **Mobile** (Xcode via xcodes, simulators,
   CocoaPods, watchman, fastlane, Java + Android SDK), **Web** (Node/pnpm/Bun
   via mise, colima), **Backend** (databases, colima…), **AI** (CLIs and local
   model tools). Each item shows installed + version, or **Install**. maclab
   never uninstalls; removing something by hand just updates its status.
-  Machine-wide items show "installed by admin" on agent's view.
+  Machine-wide items show "installed by admin" on agent's view. Groups
+  approved 2026-12-07; **every item starts checked**.
+- **Xcode** (M3, decided 2026-12-07): installed with `xcodes`. Downloading needs
+  an Apple ID, so maclab asks in its own dialog, like Unlock: "Sign in to Apple
+  Developer" (Apple ID + password), then a two-factor code prompt when xcodes
+  asks. Same prompts in the TUI (works over SSH). Credentials go to xcodes on
+  stdin / its pty, never on a command line; xcodes keeps the session in the
+  Keychain, maclab stores nothing. The step can be **skipped** (install Xcode
+  however you like); its check then just looks for any installed Xcode
+  (`/Applications/Xcode*.app`) and passes once one is there. maclab does not
+  watch Downloads for `.xip` files. **Not** from the Mac App Store (`mas`): no
+  version choice, needs a manual App Store sign-in. Simulators:
+  `xcodebuild -downloadPlatform iOS` (no Apple ID), once Xcode is installed.
 - **Settings**: per user, with admin-level ones greyed out for standard users.
-- **Menu bar**: an app icon for both users that opens maclab (no menu yet).
+- **Menu bar**: an app icon for both users that opens maclab (a minimal Open / Quit menu).
 
-### 11.3 Later
+Implemented (M2):
+- Screens `doctor` and `updates` (`DASHBOARD`), not part of `flowFor`. Finishing
+  the wizard sets `setupDone` (state v3); maclab then opens on the Doctor.
+- **Doctor** re-lists setup steps via `alsoOn: ['doctor']`: preset settings,
+  essentials, Tailscale connected, SSH, Screen Sharing, runner + open at login,
+  Claude/Codex logins (roles and Unlock as everywhere). Its own steps:
+  `doctor.sessions` (info: `stat -f %Su /dev/console` + `who`; SSH = a host in
+  parentheses), `doctor.disk` (info: `df -k /`, ≥ 20 GB), `doctor.runner-running`
+  (`pgrep -x` the bundle's `CFBundleExecutable`; Fix: `open -a <app>`), and
+  `doctor.autoupdate` (admin batch: `defaults write /Library/Preferences/com.apple.SoftwareUpdate
+  AutomaticallyInstallMacOSUpdates -bool false`; a missing key counts as on, the
+  macOS default; the key is absent on a fresh macOS 26.6.2 VM). Each row's **Fix** is the step's
+  own apply / Open / action; **Fix all** = Apply all (auto steps only).
+- **Updates**, all on a button press: `update.brew` (`brew outdated --json=v2` with
+  `HOMEBREW_NO_AUTO_UPDATE=1`; **Upgrade all** = `brew upgrade`, as Homebrew's
+  owner after Unlock); `update.mise` (`mise outdated --json` / `mise upgrade`, per
+  user). **No macOS row** (decided 2026-12-07): you install macOS updates yourself in
+  System Settings → Software Update, which restarts with FileVault unlocked;
+  maclab only makes sure macOS doesn't install them by itself (Doctor).
+- **Menu bar** (GUI): a template `Tray` icon (`apps/desktop/assets/trayTemplate*.png`,
+  drawn by `scripts/tray-icon.ts`); click opens the window, right-click: Open /
+  Quit; closing the window hides it. Start at login (`setLoginItemSettings`,
+  window hidden when opened at login) only for the packaged app in real mode — in
+  dev it is inert until packaging (issue #1).
+- TUI: `d` Doctor, `p` Updates, `w` wizard; `a` is Fix all on the Doctor.
 
-- After-restart behaviour as a preset choice: GUI host logs in as agent
-  automatically; Secure waits for you to log in over Screen Sharing (needs
-  Tailscale up before login — to verify).
+Deferred:
+- Not planned: installing or listing macOS updates in maclab (on Apple silicon
+  `softwareupdate --install` needs the volume owner's password on stdin, and a
+  wrong move restarts the Mac). Software Update does it with an authenticated restart.
+- Xcode updates: M3 (via xcodes). `brew outdated` may refresh Homebrew's package
+  index cache (and `mise outdated` its version cache) — nothing installed changes.
+- Packages, Settings and Accounts sections.
+
+### 11.3 After a restart
+
+- **GUI host** (FileVault off): one account logs in automatically. With an agent
+  account the admin picks which, in the Automatic login row (agent screen and
+  Doctor): **agent** (default — the runner and AI tools are there) or **you**.
+  `choices.loginAs`; the check wants that account. Setting it stays guided
+  (Users & Groups needs that account's password).
+- **Secure** (FileVault on): no automatic login is possible, so nothing to
+  choose; you log in over Screen Sharing after unlocking (Tailscale before
+  login — to verify).

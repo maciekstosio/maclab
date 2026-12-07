@@ -4,10 +4,12 @@ export { PRESETS } from './steps/preset';
 export { RUNNERS, LAUNCH_AGENT_LABEL, appsDir } from './steps/runner';
 export { agentSteps, detectRole, createAgentScript } from './steps/agent';
 export { presetSteps } from './steps/preset';
-export { essentialSteps, latestCltLabel, brewAsOwnerScript } from './steps/essentials';
+export { essentialSteps, latestCltLabel, brewAsOwnerScript, type BrewSubcommand } from './steps/essentials';
+export { doctorSteps, parseWho, describeSessions, parseDf, MIN_FREE_BYTES } from './steps/doctor';
+export { updateSteps, parseBrewOutdated, parseMiseOutdated } from './steps/updates';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
-export { PATHS, AGENT_ACCOUNT, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
+export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
 export { tailscaleStatus } from './steps/guided';
 export { launchAgentPlist } from './steps/runner';
 
@@ -21,6 +23,19 @@ export const SCREEN_TITLES: Record<import('./types').ScreenId, string> = {
   accounts: 'Accounts',
   connect: 'How to connect',
   ready: 'Ready',
+  doctor: 'Doctor',
+  updates: 'Updates',
+};
+
+/** Doctor rows are grouped by where they come from. */
+export const DOCTOR_GROUPS: Partial<Record<import('./types').ScreenId, string>> = {
+  doctor: 'Right now',
+  preset: 'Settings',
+  essentials: 'Tools',
+  tailscale: 'Network',
+  remote: 'Network',
+  runner: 'Runner',
+  accounts: 'Logins',
 };
 
 export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
@@ -33,15 +48,17 @@ export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
   accounts: 'Sign the agent CLIs in on this Mac. Logins on your laptop do not carry over.',
   connect: 'Pair your phone (and optionally your laptop) with the runner on this Mac.',
   ready: 'This Mac is set up. Run maclab again any time: finished steps show as done.',
+  doctor: 'Is this Mac still as setup left it, and how is it doing right now. Fix what maclab can fix from here.',
+  updates: 'What has updates waiting. Nothing updates by itself: each one runs when you press its button.',
 };
 
 /** "How to connect" instructions per runner, shared by both UIs. */
 /** The two choices on the agent screen, shared by both UIs. */
 export const AGENT_CHOICES: Record<import('./types').AgentChoice, { title: string; summary: string; info: string }> = {
   create: {
-    title: 'Create an "agent" account (recommended)',
+    title: 'Create an agent account (recommended)',
     summary: 'AI tools run in a standard account; this admin account stays for management.',
-    info: 'maclab creates a standard (non-admin) account named "agent". You then log in as agent, on this Mac or over Screen Sharing, and open maclab there to install the runner, sign in to Claude and Codex, and pair your phone. Agents can install what they need with mise, but cannot change the system or run sudo.',
+    info: 'maclab creates a standard (non-admin) account, named "agent" unless you pick another name. You then log in as it, on this Mac or over Screen Sharing, and open maclab there to install the runner, sign in to Claude and Codex, and pair your phone. Agents can install what they need with mise, but cannot change the system or run sudo.',
   },
   self: {
     title: 'Use this account',
@@ -75,4 +92,4 @@ export const CONNECT_GUIDE: Record<import('./types').RunnerId, { phone: string[]
     laptop: ['Open T3 Code on your laptop and add this Mac as a remote environment, using its Tailscale name.'],
   },
 };
-export { parseCli, CLI_HELP, type CliOptions } from './cli';
+export { parseCli, choiceIntents, CLI_HELP, type CliOptions } from './cli';

@@ -200,6 +200,21 @@ describe('agent account', () => {
     }
   });
 
+  test('a chosen name: the account, its full name and remote access use it', async () => {
+    const sys = new RecordingSystem(noAgent);
+    const asked: string[] = [];
+    await apply('account.agent', sys, { preset: 'gui-host', runner: null, agent: 'create', agentName: 'bot-1' }, {
+      askNewPassword: async (a) => (asked.push(`new ${a}`), NEW),
+      askPassword: async (r) => (asked.push(`admin ${r}`), ADMIN),
+    });
+    expect(asked).toEqual(['new bot-1', 'admin create the "bot-1" account']);
+    expect(sys.calls).toContain(`${PATHS.dscl} . -read /Users/bot-1 UniqueID`);
+    const admin = sys.calls.find((c) => c.startsWith('(admin)'))!;
+    expect(admin).toContain(`${PATHS.sysadminctl} -addUser bot-1 -fullName Bot-1 -password`);
+    expect(admin).toContain(`${PATHS.dseditgroup} -o edit -a bot-1 -t user com.apple.access_ssh`);
+    expect(admin).not.toMatch(/-a agent\b|-addUser agent\b/);
+  });
+
   test('an existing admin "agent" is reported, not recreated', async () => {
     const sys = new RecordingSystem((cmd) =>
       cmd === PATHS.dscl ? { code: 0, stdout: 'UniqueID: 502\n', stderr: '' } : cmd === PATHS.dseditgroup ? { code: 0, stdout: 'yes agent is a member of admin\n', stderr: '' } : undefined,
@@ -311,4 +326,79 @@ describe('standard user', () => {
     expect(prompts).toBe(2); // just the two Unlock attempts
     engine.stop();
   });
+});
+
+describe('doctor', () => {
+  test('runner not running: opens the installed app, then waits for its process', async () => {
+    let started = false;
+    const sys = new RecordingSystem(
+      (cmd, args) => {
+        if (cmd === PATHS.open) return (started = true), ok;
+        if (cmd === PATHS.defaults && args[2] === 'CFBundleExecutable') return { code: 0, stdout: 'Orca\n', stderr: '' };
+        if (cmd === PATHS.pgrep) return started ? { code: 0, stdout: '42\n', stderr: '' } : { code: 1, stdout: '', stderr: '' };
+        return undefined;
+      },
+      {},
+      ['/Applications/Orca.app'],
+    );
+    await apply('doctor.runner-running', sys, { preset: 'gui-host', runner: 'orca', agent: null });
+    expect(sys.calls).toEqual([
+      `${PATHS.open} -a /Applications/Orca.app`,
+      `${PATHS.defaults} read /Applications/Orca.app/Contents/Info CFBundleExecutable`,
+      `${PATHS.pgrep} -x Orca`,
+    ]);
+  });
+
+  test('runner not installed: says so, opens nothing', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await expect(apply('doctor.runner-running', sys, { preset: 'gui-host', runner: 't3code', agent: null })).rejects.toThrow('T3 Code is not installed');
+    expect(sys.calls).toEqual([]);
+  });
+
+  test('Fix all on the Doctor: the preset settings and automatic macOS installs in one admin script', async () => {
+    const sys = new RecordingSystem((cmd, args) => {
+      if (cmd === PATHS.id) return { code: 0, stdout: 'staff admin\n', stderr: '' };
+      if (cmd === PATHS.pmset) return { code: 0, stdout: ' sleep 1\n autorestart 0\n', stderr: '' };
+      if (cmd === PATHS.defaults && args.includes('AutomaticallyInstallMacOSUpdates')) return { code: 1, stdout: '', stderr: 'Could not find key' };
+      return { code: 1, stdout: '', stderr: '' };
+    });
+    const engine = new Engine(sys, { pollMs: 0, steps: ALL_STEPS.filter((s) => s.admin && !s.apply) });
+    const reasons: string[] = [];
+    engine.subscribe((v) => {
+      if (v.prompt) reasons.push(v.prompt.reason), queueMicrotask(() => void engine.dispatch({ type: 'submitPassword', password: 'x' }));
+    });
+    await engine.start();
+    await engine.dispatch({ type: 'goto', screen: 'doctor' });
+    expect(engine.view().steps.map((s) => s.id)).toEqual(['doctor.autoupdate', 'preset.sleep', 'preset.autorestart', 'preset.firewall']);
+    await engine.dispatch({ type: 'applyAll' });
+    const admin = sys.calls.filter((c) => c.startsWith('(admin)'));
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain(`${PATHS.pmset} -a sleep 0 disksleep 0`);
+    expect(admin[0]).toContain(`${PATHS.defaults} write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false`);
+    expect(reasons).toEqual(['change system settings']);
+    engine.stop();
+  });
+});
+
+describe('updates', () => {
+  test('Homebrew: an admin runs brew upgrade; a standard user (unlocked) runs it as Homebrew\'s owner', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('update.brew', sys);
+    expect(sys.calls).toEqual([`${PATHS.brew} upgrade`]);
+
+    const std = new RecordingSystem(() => ok);
+    await apply('update.brew', std, undefined, { role: 'standard' });
+    expect(std.calls).toHaveLength(1);
+    expect(std.calls[0]).toContain(`${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${PATHS.brew} upgrade`);
+    expect(std.calls[0]).toContain('[ "$owner" = root ]');
+    const step = ALL_STEPS.find((s) => s.id === 'update.brew')!;
+    expect(step.commands!({ preset: null, runner: null, agent: null }, sys, 'admin')).toEqual([`${PATHS.brew} upgrade`]);
+  });
+
+  test('mise: mise upgrade, as this user', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('update.mise', sys, undefined, { role: 'standard' });
+    expect(sys.calls).toEqual([`${PATHS.mise} upgrade`]);
+  });
+
 });

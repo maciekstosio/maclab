@@ -1,5 +1,5 @@
 import { render } from 'ink';
-import { CLI_HELP, Engine, parseCli, type System } from '@maclab/core';
+import { CLI_HELP, Engine, choiceIntents, parseCli, type System } from '@maclab/core';
 import { NodeSystem, ReadOnlySystem } from '@maclab/system-node';
 import { NullSystem } from '@maclab/testing';
 import { App } from './App';
@@ -18,6 +18,7 @@ async function main() {
     opts.mode === 'real' ? new NodeSystem({ admin: 'sudo' }) : opts.mode === 'hybrid' ? new ReadOnlySystem() : new NullSystem();
   const engine = new Engine(sys, { mode: opts.mode, overrides: opts.overrides, speed: opts.speed, role: opts.role ?? undefined, pollMs: opts.print ? 0 : undefined });
   await engine.start();
+  for (const i of choiceIntents(opts.choices)) await engine.dispatch(i);
   if (opts.screen) await engine.dispatch({ type: 'goto', screen: opts.screen });
 
   const app = render(<App engine={engine} interactive={interactive} initialPanel={opts.panel} />, { exitOnCtrlC: false });

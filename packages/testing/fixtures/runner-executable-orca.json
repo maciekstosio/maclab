@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults read /Applications/Orca.app/Contents/Info CFBundleExecutable",
+  "code": 1,
+  "stdout": "",
+  "stderr": "Error: Domain '/Applications/Orca.app/Contents/Info' not found.\n",
+  "source": "real",
+  "macos": "27.2.1"
+}

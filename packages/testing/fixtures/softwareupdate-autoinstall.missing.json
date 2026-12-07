@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/defaults read /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates",
+  "code": 1,
+  "stdout": "",
+  "stderr": "Error: Could not find key 'AutomaticallyInstallMacOSUpdates' in domain 'com.apple.SoftwareUpdate'.\n",
+  "source": "synthetic",
+  "note": "Key never set (macOS default). Message format from a real read of a missing key on macOS 27.2.1."
+}

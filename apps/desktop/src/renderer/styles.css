@@ -465,6 +465,35 @@ h1 {
 .step-body {
   padding: 0 14px 12px 44px;
 }
+.step-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 10px 44px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.segmented button {
+  border: 0;
+  border-radius: 0;
+  padding: 3px 10px;
+  font-size: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
 .step-body p {
   margin: 0 0 8px;
 }
@@ -724,4 +753,66 @@ pre {
   color: var(--bad);
   margin: 4px 0;
   font-size: 13px;
+}
+
+/* Dashboard: Doctor and Updates, above the wizard in the sidebar. */
+.flow.dash-flow {
+  flex: 0;
+}
+.flow-group.first {
+  margin-top: 0;
+}
+.flow .dot.doctor,
+.flow .dot.updates {
+  border-radius: 2px;
+}
+.step-group {
+  padding: 6px 14px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.step-group:not(:first-child),
+.step-group + .step {
+  border-top: 1px solid var(--border);
+}
+.pill.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.step.dash .icon.missing {
+  border-color: var(--warn);
+}
+.step.dash .icon.missing::after {
+  content: '!';
+  color: var(--warn);
+}
+
+.agent-name {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 220px);
+  justify-content: start;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 4px 0 14px;
+}
+.agent-name input {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.agent-name input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+.agent-name > span:last-child {
+  grid-column: 2 / -1;
+  font-size: 12px;
+}
+.agent-name-error {
+  color: var(--bad);
 }

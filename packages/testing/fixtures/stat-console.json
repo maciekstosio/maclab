@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/stat -f %Su /dev/console",
+  "code": 0,
+  "stdout": "admin\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1"
+}

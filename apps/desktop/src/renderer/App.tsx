@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import {
-  AGENT_ACCOUNT,
   AGENT_CHOICES,
+  accountNameError,
+  agentName,
   CONNECT_GUIDE,
+  DOCTOR_GROUPS,
   PRESETS,
   RUNNERS,
   SCREEN_TITLES,
@@ -42,13 +44,26 @@ export function App() {
   const [panelOpen, setPanelOpen] = useState(() => new URLSearchParams(location.search).has('panel'));
   if (!v) return <div className="boot">Checking this Mac…</div>;
   const idx = v.flow.indexOf(v.screen);
+  const onDashboard = dashboard(v);
   return (
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">maclab</div>
+        <p className="flow-group first">Dashboard</p>
+        <ol className="flow dash-flow">
+          {v.dashboard.map((s) => (
+            <li key={s} className={s === v.screen ? 'current' : ''}>
+              <button type="button" onClick={() => send({ type: 'goto', screen: s })} disabled={v.busy} aria-current={s === v.screen ? 'page' : undefined} data-testid={`nav-${s}`}>
+                <span className={`dot ${s}`} aria-hidden />
+                {SCREEN_TITLES[s]}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <p className="flow-group">Setup</p>
         <ol className="flow">
           {v.flow.map((s, i) => (
-            <li key={s} className={i === idx ? 'current' : i < idx ? 'past' : ''}>
+            <li key={s} className={i === idx ? 'current' : i < idx || (v.setupDone && idx < 0) ? 'past' : ''}>
               <button
                 type="button"
                 onClick={() => send({ type: 'goto', screen: s })}
@@ -94,8 +109,8 @@ export function App() {
         )}
         <header className="screen-head">
           <p className="eyebrow" data-testid="eyebrow">
-            {idx < 0 ? 'Managed by admin · for this whole Mac' : `Step ${idx + 1} of ${v.flow.length}`}
-            {v.role === 'standard' && idx >= 0 && ' · your account'}
+            {onDashboard ? 'Dashboard' : idx < 0 ? 'Managed by admin · for this whole Mac' : `Step ${idx + 1} of ${v.flow.length}`}
+            {v.role === 'standard' && (idx >= 0 || onDashboard) && ' · your account'}
           </p>
           <h1>{SCREEN_TITLES[v.screen]}</h1>
           <p className="lede">{SCREEN_WHY[v.screen]}</p>
@@ -158,6 +173,7 @@ function Screen({ v }: { v: ViewState }) {
           onChoose={(id) => send({ type: 'chooseAgent', agent: id })}
           disabled={v.busy}
         />
+        {v.choices.agent === 'create' && <AgentName v={v} />}
         {v.choices.agent === 'create' && <Steps v={v} />}
         {v.choices.agent === 'self' && <p className="muted">Next: the runner, logins and pairing, all in this account.</p>}
       </>
@@ -170,10 +186,10 @@ function Screen({ v }: { v: ViewState }) {
           ✓
         </div>
         <p>
-          <strong>This Mac's part is done.</strong> Now log in as <strong>{AGENT_ACCOUNT}</strong>, on this Mac or over Screen Sharing, and open
+          <strong>This Mac's part is done.</strong> Now log in as <strong>{agentName(v.choices)}</strong>, on this Mac or over Screen Sharing, and open
           maclab there to finish: the runner, Claude and Codex logins, and how to connect your phone.
         </p>
-        <p className="muted">This account stays for managing the Mac. Run maclab here again any time.</p>
+        <p className="muted">This account stays for managing the Mac. Finish, and maclab opens on the Doctor here from now on.</p>
       </div>
     ) : (
       <div className="ready" data-testid="ready">
@@ -181,6 +197,7 @@ function Screen({ v }: { v: ViewState }) {
           ✓
         </div>
         <p>This Mac is ready. Your runner opens at login, and you can reach it from your phone over Tailscale.</p>
+        <p className="muted">Finish, and maclab opens on the Doctor from now on: it checks this Mac is still set up and shows waiting updates.</p>
       </div>
     );
   return <Steps v={v} />;
@@ -269,7 +286,7 @@ function Steps({ v }: { v: ViewState }) {
           Check again
         </button>
       </div>
-      {v.role === 'standard' && v.steps.some((s) => s.admin || s.managed) && (
+      {v.role === 'standard' && v.steps.some((s) => (dashboard(v) ? s.managed && s.status.kind !== 'done' : s.admin || s.managed)) && (
         <div className={`lock ${v.unlockedAs ? 'open' : ''}`} data-testid="lock">
           <span className="lock-icon" aria-hidden>
             {v.unlockedAs ? '🔓' : '🔒'}
@@ -290,33 +307,90 @@ function Steps({ v }: { v: ViewState }) {
         </div>
       )}
       <ul>
-        {v.steps.map((s) => (
-          <StepRow key={s.id} s={s} open={open === s.id} cmds={cmds} busy={v.busy} onToggle={() => setOpen(open === s.id ? null : s.id)} />
+        {v.steps.map((s, i) => (
+          <Fragment key={s.id}>
+            {v.screen === 'doctor' && (i === 0 || DOCTOR_GROUPS[s.screen] !== DOCTOR_GROUPS[v.steps[i - 1]!.screen]) && (
+              <li className="step-group">{DOCTOR_GROUPS[s.screen]}</li>
+            )}
+            <StepRow s={s} dashboard={dashboard(v)} open={open === s.id} cmds={cmds} busy={v.busy} onToggle={() => setOpen(open === s.id ? null : s.id)} />
+          </Fragment>
         ))}
       </ul>
     </div>
   );
 }
 
-function StepRow({ s, open, cmds, busy, onToggle }: { s: StepView; open: boolean; cmds: boolean; busy: boolean; onToggle(): void }) {
+const dashboard = (v: ViewState) => v.dashboard.includes(v.screen);
+
+/** The agent account's name ("agent" unless changed): used once you press Return or leave the field. */
+function AgentName({ v }: { v: ViewState }) {
+  const current = agentName(v.choices);
+  const [name, setName] = useState(current);
+  useEffect(() => setName(current), [current]);
+  const trimmed = name.trim();
+  const error = trimmed === current ? null : accountNameError(trimmed, v.user);
+  const commit = () => {
+    if (trimmed !== current && !error) send({ type: 'nameAgent', name: trimmed });
+  };
+  return (
+    <label className="agent-name">
+      <span>Account name</span>
+      <input
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value.toLowerCase())}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+        disabled={v.busy}
+        spellCheck={false}
+        autoCapitalize="off"
+        aria-invalid={!!error}
+        data-testid="agent-name"
+      />
+      <span className={error ? 'agent-name-error' : 'muted'}>{error ?? 'Its short name; you log in with it. "agent" unless you change it.'}</span>
+    </label>
+  );
+}
+
+function StepRow({ s, dashboard, open, cmds, busy, onToggle }: { s: StepView; dashboard: boolean; open: boolean; cmds: boolean; busy: boolean; onToggle(): void }) {
   const st = s.status;
   const done = st.kind === 'done';
   const na = st.kind === 'done' && !!st.unavailable;
   return (
-    <li className={`step ${na ? 'unavailable' : st.kind}${s.managed ? ' managed' : ''}`} data-testid={`step-${s.id}`}>
+    <li className={`step ${na ? 'unavailable' : st.kind}${s.managed ? ' managed' : ''}${dashboard ? ' dash' : ''}`} data-testid={`step-${s.id}`}>
       <div className="step-row">
         <StatusIcon s={st} />
         <button type="button" className="step-title" onClick={onToggle} aria-expanded={open}>
           <span className="step-name">
             <strong>{s.title}</strong>
-            {s.mode === 'guided' && <span className="tag">you do this</span>}
+            {s.mode === 'guided' && !dashboard && <span className="tag">you do this</span>}
             {s.mode === 'auto' && s.admin && !s.managed && s.screen !== 'preset' && <span className="tag">asks for password</span>}
           </span>
           <StateLine s={s} />
         </button>
-        <span className={`pill ${pillKind(s)}`}>{pillText(s)}</span>
-        <StepAction s={s} busy={busy} />
+        <span className={`pill ${pillKind(s, dashboard)}`}>{pillText(s, dashboard)}</span>
+        <StepAction s={s} busy={busy} dashboard={dashboard} />
       </div>
+      {s.choice && !s.managed && (
+        <div className="step-choice" data-testid={`choice-${s.id}`}>
+          <span>{s.choice.label}</span>
+          <span className="segmented" role="radiogroup" aria-label={s.choice.label}>
+            {s.choice.options.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="radio"
+                aria-checked={o.id === s.choice!.value}
+                className={o.id === s.choice!.value ? 'on' : ''}
+                disabled={busy}
+                onClick={() => send({ type: 'choose', id: s.id, value: o.id })}
+              >
+                {o.label}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
       {st.kind === 'running' && st.progress !== undefined && (
         <div className="progress" role="progressbar" aria-valuenow={Math.round(st.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
           <div style={{ width: `${st.progress * 100}%` }} />
@@ -345,7 +419,7 @@ function StepRow({ s, open, cmds, busy, onToggle }: { s: StepView; open: boolean
   );
 }
 
-function StepAction({ s, busy }: { s: StepView; busy: boolean }) {
+function StepAction({ s, busy, dashboard }: { s: StepView; busy: boolean; dashboard: boolean }) {
   const st = s.status.kind;
   if (s.managed && st !== 'done')
     return (
@@ -369,6 +443,13 @@ function StepAction({ s, busy }: { s: StepView; busy: boolean }) {
     return (
       <button type="button" onClick={() => send({ type: 'runStep', id: s.id })} disabled={busy || st === 'running'} data-testid={`run-${s.id}`}>
         {s.actionLabel ?? 'Run'}
+      </button>
+    );
+  // Dashboard: anything maclab sets up itself can be fixed from its row.
+  if (dashboard && s.mode === 'auto' && st === 'missing')
+    return (
+      <button type="button" onClick={() => send({ type: 'runStep', id: s.id })} disabled={busy} data-testid={`fix-${s.id}`}>
+        Fix
       </button>
     );
   return null;
@@ -405,18 +486,20 @@ function StateLine({ s }: { s: StepView }) {
   );
 }
 
-function pillKind(s: StepView): string {
+function pillKind(s: StepView, dashboard: boolean): string {
   const st = s.status;
   if (s.managed && st.kind !== 'done') return 'muted';
   if (st.kind === 'done') return st.unavailable ? 'muted' : 'ok';
   if (st.kind === 'failed') return 'bad';
   if (st.kind === 'running' || st.kind === 'queued' || st.kind === 'checking') return 'busy';
-  return 'todo';
+  return dashboard ? 'warn' : 'todo';
 }
 
-function pillText(s: StepView): string {
+function pillText(s: StepView, dashboard: boolean): string {
   const st = s.status;
   if (s.managed && st.kind !== 'done') return 'Managed by admin';
+  if (dashboard && st.kind === 'done') return st.unavailable ? 'Not available' : s.screen === 'updates' ? 'Up to date' : 'OK';
+  if (dashboard && st.kind === 'missing') return s.screen === 'updates' ? 'Update available' : 'Needs attention';
   if (st.kind === 'done') return st.unavailable ? 'Not available' : 'Done';
   if (st.kind === 'failed') return 'Failed';
   if (st.kind === 'running') return 'Working';
@@ -425,8 +508,20 @@ function pillText(s: StepView): string {
   return s.mode === 'guided' ? 'Your turn' : s.mode === 'action' ? 'To do' : s.screen === 'preset' ? 'To change' : 'To install';
 }
 
+/** Doctor: "All good" / "2 need attention · 1 managed by admin". Updates: "Everything up to date" / "2 have updates". */
+function dashboardSummary(v: ViewState): string {
+  if (v.steps.some((s) => s.status.kind === 'checking' || s.status.kind === 'unknown')) return 'Checking…';
+  const open = v.steps.filter((s) => s.status.kind === 'missing' || s.status.kind === 'failed');
+  const managed = open.filter((s) => s.managed).length;
+  const mine = open.length - managed;
+  if (!open.length) return v.screen === 'updates' ? 'Everything up to date' : 'All good';
+  const what = v.screen === 'updates' ? `${mine} ${mine === 1 ? 'has' : 'have'} updates` : `${mine} need${mine === 1 ? 's' : ''} attention`;
+  return [mine ? what : null, managed ? `${managed} managed by admin` : null].filter(Boolean).join(' · ');
+}
+
 /** "3 to change · 2 already done · 1 not available" (+ the password note on the preset screen). */
 function summary(v: ViewState): string {
+  if (dashboard(v)) return dashboardSummary(v);
   const na = v.steps.filter((s) => s.status.kind === 'done' && s.status.unavailable).length;
   const done = v.steps.filter((s) => s.status.kind === 'done').length - na;
   const managed = v.steps.filter((s) => s.managed && s.status.kind !== 'done').length;
@@ -469,6 +564,22 @@ function statusText(s: StepStatus): string {
 
 function Footer({ v }: { v: ViewState }) {
   const idx = v.flow.indexOf(v.screen);
+  if (dashboard(v)) {
+    // Doctor: Fix all (what maclab can fix itself). Updates: each row has its own button, nothing runs in bulk.
+    const fixable = v.screen === 'doctor' ? v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed).length : 0;
+    if (!fixable && !v.message) return null;
+    return (
+      <footer className="footer">
+        {v.message && <span className="message">{v.message}</span>}
+        <span className="spacer" />
+        {fixable > 0 && (
+          <button type="button" className="primary" onClick={() => send({ type: 'applyAll' })} disabled={v.busy} data-testid="fix-all">
+            {v.busy ? 'Working…' : `Fix all (${fixable})`}
+          </button>
+        )}
+      </footer>
+    );
+  }
   const visible =
     (v.screen !== 'preset' || !!v.choices.preset) && (v.screen !== 'runner' || !!v.choices.runner) && (v.screen !== 'agent' || v.choices.agent === 'create');
   const autoTodo = v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed).length;
@@ -498,8 +609,8 @@ function Footer({ v }: { v: ViewState }) {
           {v.busy ? 'Working…' : applyLabel}
         </button>
       ) : v.screen === 'ready' ? (
-        <button type="button" className="primary" onClick={() => window.close()} data-testid="done">
-          Done
+        <button type="button" className="primary" onClick={() => send({ type: 'next' })} disabled={!v.canNext} data-testid="done">
+          Finish
         </button>
       ) : (
         <button type="button" className="primary" onClick={() => send({ type: 'next' })} disabled={!v.canNext} data-testid="next">
@@ -641,7 +752,7 @@ function PromptDialog({ prompt, simulated }: { prompt: Prompt; simulated: boolea
 const OVERRIDE_LABELS: Record<Override, string> = { done: 'Done', missing: 'Not done', fail: 'Fail', 'fail-once': 'Fail once' };
 
 function OverridePanel({ v }: { v: ViewState }) {
-  const screens = v.flow.filter((s) => v.allSteps.some((x) => x.screen === s));
+  const screens = [...new Set([...v.flow, ...v.managedScreens, ...v.dashboard])].filter((s) => v.allSteps.some((x) => x.screen === s));
   return (
     <aside className="dev" aria-label="Overrides">
       <h2>Overrides</h2>
