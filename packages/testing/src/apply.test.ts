@@ -402,3 +402,25 @@ describe('updates', () => {
   });
 
 });
+
+describe('packages', () => {
+  test('mise items: `mise use -g` for this account, no admin', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('pkg.node', sys, undefined, { role: 'standard' });
+    await apply('pkg.java', sys);
+    await apply('pkg.rust', sys);
+    expect(sys.calls).toEqual([`${PATHS.mise} use -g node@lts`, `${PATHS.mise} use -g java@zulu-17`, `${PATHS.mise} use -g rust@stable`]);
+  });
+
+  test('Homebrew items: brew install for an admin; as Homebrew\'s owner for a standard user', async () => {
+    const admin = new RecordingSystem(() => ok);
+    await apply('pkg.docker', admin);
+    await apply('pkg.ollama', admin);
+    expect(admin.calls).toEqual([`${PATHS.brew} install colima docker docker-compose`, `${PATHS.brew} install --cask ollama-app`]);
+    const std = new RecordingSystem(() => ok);
+    await apply('pkg.postgresql', std, undefined, { role: 'standard' });
+    expect(std.calls).toHaveLength(1);
+    expect(std.calls[0]).toStartWith('(admin)');
+    expect(std.calls[0]).toContain(`-u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${PATHS.brew} install postgresql@17`);
+  });
+});

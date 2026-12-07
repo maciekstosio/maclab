@@ -251,6 +251,18 @@ async function dashboard() {
   await timed('updates checks', () => send({ type: 'refresh' }));
   for (const s of view.steps) report.notes.push(`updates ${s.id}: ${s.status.kind} ${statusText(s) ?? ''}`);
   expectThat('updates: nothing failed', !view.steps.some((s) => s.status.kind === 'failed'), view.steps.filter((s) => s.status.kind === 'failed').map((s) => s.id).join(',') || 'none', 'none');
+  await packages();
+}
+
+/** Packages: every row reads; one real install each — a Homebrew one as the admin, a mise one in the other accounts. */
+async function packages() {
+  await send({ type: 'goto', screen: 'packages' });
+  await timed('packages checks', () => send({ type: 'refresh' }));
+  for (const s of view.steps) report.notes.push(`packages ${s.id}: ${s.status.kind} ${statusText(s) ?? ''}`);
+  expectThat('packages: nothing failed', !view.steps.some((s) => s.status.kind === 'failed'), view.steps.filter((s) => s.status.kind === 'failed').map((s) => s.id).join(',') || 'none', 'none');
+  const id = phase === 'admin' ? 'pkg.redis' : 'pkg.uv';
+  await timed(`install ${id}`, () => send({ type: 'runStep', id }));
+  expectStatus(id, 'done');
 }
 
 async function finish() {

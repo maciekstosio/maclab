@@ -1,0 +1,9 @@
+{
+  "cmd": "/opt/homebrew/bin/mise ls --installed --json node",
+  "code": 0,
+  "stdout": "[\n  {\n    \"version\": \"24.23.0\",\n    \"install_path\": \"/Users/admin/.local/share/mise/installs/node/24.23.0\",\n    \"installed\": true,\n    \"active\": false\n  },\n  {\n    \"version\": \"26.13.1\",\n    \"requested_version\": \"lts\",\n    \"install_path\": \"/Users/admin/.local/share/mise/installs/node/26.13.1\",\n    \"source\": {\n      \"type\": \"mise.toml\",\n      \"path\": \"/Users/admin/.config/mise/config.toml\"\n    },\n    \"installed\": true,\n    \"active\": true\n  }\n]\n",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "Two installs; 26.13.1 is the global default (lts). Home folder renamed."
+}

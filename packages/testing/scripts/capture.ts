@@ -69,6 +69,8 @@ const COMMANDS: Record<string, [string, string[]]> = {
   // Updates: cached / local queries.
   'brew-outdated': [PATHS.brew, ['outdated', '--json=v2']],
   'mise-outdated': [PATHS.mise, ['outdated', '--json']],
+  // Packages (Homebrew items read their keg's INSTALL_RECEIPT.json instead).
+  'mise-ls-node': [PATHS.mise, ['ls', '--installed', '--json', 'node']],
   // Read-only, but slow and asks Apple's servers: lists available updates.
   'softwareupdate-list': [PATHS.softwareupdate, ['--list']],
 };

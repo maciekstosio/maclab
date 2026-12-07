@@ -290,7 +290,7 @@ describe('agent account (admin)', () => {
   test('old (version 1) progress files still load, with no agent choice', async () => {
     const { view } = await setup('done', { state: { screen: 'runner', choices: { preset: 'secure', runner: 'orca' } } });
     expect(view().screen).toBe('runner');
-    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null, loginAs: null, agentName: null });
+    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null, loginAs: null, agentName: null, packagesOff: null });
   });
 });
 
@@ -456,5 +456,46 @@ describe('dashboard', () => {
     expect(step('update.brew').managed).toBe(true);
     expect(step('update.mise').managed).toBe(false);
     expect(step('update.brew').commands[0]).toContain("sudo -H -u <Homebrew's owner> /opt/homebrew/bin/brew upgrade");
+  });
+});
+
+describe('packages', () => {
+  const done = { version: 3, screen: 'doctor', choices: { preset: 'gui-host', runner: 'orca', agent: 'self' }, setupDone: true };
+  // Homebrew and mise installed, no packages yet.
+  const noPackages = Object.fromEntries(ids.filter((id) => id.startsWith('pkg.')).map((id) => [id, 'missing' as Override]));
+
+  test('grouped Mobile → AI, everything ticked; Install selected installs only the ticked ones, and the choice is kept', async () => {
+    const { engine, view, step, sys } = await setup('done', { state: done, extra: noPackages });
+    await engine.dispatch({ type: 'goto', screen: 'packages' });
+    expect(view().dashboard).toEqual(['doctor', 'packages', 'updates']);
+    expect([...new Set(view().steps.map((s) => s.group))]).toEqual(['Mobile', 'Web', 'Backend', 'AI']);
+    expect(view().steps.every((s) => s.selected === true)).toBe(true);
+    await engine.dispatch({ type: 'togglePackage', id: 'pkg.ollama' });
+    await engine.dispatch({ type: 'togglePackage', id: 'pkg.redis' });
+    await engine.dispatch({ type: 'togglePackage', id: 'pkg.redis' }); // ticked again
+    expect(step('pkg.ollama').selected).toBe(false);
+    expect(view().choices.packagesOff).toEqual(['pkg.ollama']);
+    await engine.dispatch({ type: 'applyAll' });
+    expect(step('pkg.ollama').status.kind).toBe('missing');
+    expect(view().steps.filter((s) => s.id !== 'pkg.ollama').every((s) => s.status.kind === 'done')).toBe(true);
+    // Saved with the other choices.
+    expect(JSON.parse((await sys.readFile(`${sys.home}/.config/maclab/test-state.json`))!).choices.packagesOff).toEqual(['pkg.ollama']);
+  });
+
+  test('only package rows can be ticked; other steps have no tick', async () => {
+    const { engine, view, step } = await setup('fresh', { state: done });
+    await engine.dispatch({ type: 'togglePackage', id: 'tool.gh' });
+    expect(view().choices.packagesOff ?? null).toBeNull();
+    expect(step('tool.gh').selected).toBeNull();
+  });
+
+  test('a standard user installs mise items; Homebrew ones are managed by admin', async () => {
+    const { engine, step } = await setup('done', { role: 'standard', state: done, extra: noPackages });
+    await engine.dispatch({ type: 'goto', screen: 'packages' });
+    expect(step('pkg.node').managed).toBe(false);
+    expect(step('pkg.cocoapods').managed).toBe(true);
+    await engine.dispatch({ type: 'applyAll' });
+    expect(step('pkg.node').status.kind).toBe('done');
+    expect(step('pkg.cocoapods').status.kind).toBe('missing');
   });
 });

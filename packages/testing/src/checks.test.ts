@@ -301,3 +301,40 @@ describe('update checks', () => {
     expect(isReadOnlyCommand(PATHS.pgrep, ['-x', 'T3 Code (Beta)'], HOME)).toBe(true);
   });
 });
+
+describe('package checks', () => {
+  const RECEIPT = (f: string) => `${PATHS.homebrewPrefix}/opt/${f}/INSTALL_RECEIPT.json`;
+  const withFiles = async (sys: RecordingSystem, files: Record<string, string>) => {
+    for (const [p, d] of Object.entries(files)) await sys.writeFile(p, d);
+    return sys;
+  };
+
+  test('Homebrew items read the keg install receipt (no brew call); every formula must be there', async () => {
+    const receipt = fixture('homebrew-receipt-cocoapods').stdout;
+    expect(await check('pkg.cocoapods', await withFiles(answering({}), { [RECEIPT('cocoapods')]: receipt }))).toEqual({ ok: true, detail: '1.17.0' });
+    expect(await check('pkg.cocoapods', answering({}))).toEqual({ ok: false, detail: 'not installed' });
+    const docker = await withFiles(answering({}), { [RECEIPT('colima')]: receipt, [RECEIPT('docker')]: receipt });
+    expect(await check('pkg.docker', docker)).toEqual({ ok: false, detail: 'docker-compose not installed' });
+    await docker.writeFile(RECEIPT('docker-compose'), receipt);
+    expect(await check('pkg.docker', docker)).toMatchObject({ ok: true, detail: 'colima 1.17.0, docker 1.17.0, docker-compose 1.17.0' });
+    // Checks run no commands at all.
+    expect(docker.calls.filter((c) => !c.startsWith('write '))).toEqual([]);
+  });
+
+  test('mise items: the active (global) version, else not installed', async () => {
+    const LS = (t: string) => `${PATHS.mise} ls --installed --json ${t}`;
+    expect(await check('pkg.node', answering({ [LS('node')]: 'mise-ls-node' }))).toEqual({ ok: true, detail: '26.13.1 (mise)' });
+    expect(await check('pkg.uv', answering({ [LS('uv')]: 'mise-ls-uv.missing' }))).toEqual({ ok: false, detail: 'not installed' });
+    expect(isReadOnlyCommand(PATHS.mise, ['ls', '--installed', '--json', 'node'], HOME)).toBe(true);
+    expect(isReadOnlyCommand(PATHS.mise, ['ls', '--installed', '--json', 'node;rm'], HOME)).toBe(false);
+  });
+
+  test('a cask app: its bundle version', async () => {
+    const VER = `${PATHS.defaults} read /Applications/Ollama.app/Contents/Info CFBundleShortVersionString`;
+    const sys = new RecordingSystem((cmd, args) => ([cmd, ...args].join(' ') === VER ? { code: 0, stdout: '0.13.4\n', stderr: '' } : undefined), {}, ['/Applications/Ollama.app']);
+    expect(await check('pkg.ollama', sys)).toEqual({ ok: true, detail: '0.13.4' });
+    expect(await check('pkg.ollama', answering({}))).toEqual({ ok: false, detail: 'not installed' });
+    expect(isReadOnlyCommand(PATHS.defaults, ['read', '/Applications/Ollama.app/Contents/Info', 'CFBundleShortVersionString'], HOME)).toBe(true);
+    expect(isReadOnlyCommand(PATHS.defaults, ['write', '/Applications/Ollama.app/Contents/Info', 'CFBundleShortVersionString'], HOME)).toBe(false);
+  });
+});
