@@ -140,6 +140,14 @@ async function main() {
   await next('connect');
   await next('ready');
 
+  // 7. Logs on disk: one folder for this run, a log per installed step.
+  await engine.flushLogs();
+  const dir = view.logDir;
+  const files = dir ? execFileSync('/bin/ls', [dir]).toString().split('\n').filter(Boolean) : [];
+  const logsOk = !!dir && files.includes('session.log') && files.includes('tool.homebrew.log');
+  report.checks.push({ step: 'logs', want: 'session.log + step logs', got: dir ? `${dir}: ${files.join(', ')}` : 'no log dir', ok: logsOk });
+  console.log(`${logsOk ? 'ok  ' : 'FAIL'} logs: ${dir} (${files.length} files)`);
+
   report.notes.push(`password prompts: ${prompts.join(' | ')}`);
   report.ok = report.checks.every((c) => c.ok);
 }

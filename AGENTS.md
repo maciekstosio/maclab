@@ -34,6 +34,7 @@ bun --cwd apps/desktop scripts/drive.ts                   # click through the GU
 MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
 bun run capture --label <name>                            # record read-only command output as fixtures
 bun run e2e                                               # real run in a throwaway Tart VM (needs tart + Local Network access)
+bun run e2e -- --record                                   # same, plus a video of the VM window in e2e/results/<run>/
 ```
 
 Real mode (`bun run tui`, `bun run gui`) only *checks* until you press Apply /

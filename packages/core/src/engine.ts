@@ -53,6 +53,11 @@ export const OVERRIDE_SETS: Record<string, { description: string; overrides: (id
 const STATE_VERSION = 1;
 const LOG_LIMIT = 200;
 
+/** 2026-12-07_10-47-28 (UTC): sortable, safe in paths. */
+function logStamp(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
+}
+
 interface Saved {
   version: number;
   screen: ScreenId;
@@ -78,6 +83,11 @@ export class Engine {
   private real = new Map<string, CheckResult>();
   private overrides = new Map<string, Override>();
   private logs = new Map<string, string[]>();
+  /** Real mode: ~/Library/Logs/maclab/<run>/, created on the first write. */
+  private logDir: string | null = null;
+  private logWrites: Promise<void> = Promise.resolve();
+  /** Steps whose install is in progress (session.log records how each ends). */
+  private readonly applying = new Set<string>();
   private busy = false;
   private prompt: Prompt | null = null;
   private promptResolve: ((v: string | null) => void) | null = null;
@@ -152,6 +162,7 @@ export class Engine {
       connect: { ...this.connect },
       user: this.sys.user,
       message: this.message,
+      logDir: this.logDir,
     };
   }
 
@@ -177,6 +188,9 @@ export class Engine {
         return this.guard(() => this.runOne(intent.id));
       case 'open':
         return this.open(intent.id);
+      case 'openLogs':
+        if (this.logDir) await this.sys.openUrl(this.logDir).catch(() => {});
+        return;
       case 'refresh':
         if (this.simulated) await this.checkAll();
         return this.checkScreen();
@@ -525,7 +539,16 @@ export class Engine {
   }
 
   private set(id: string, st: StepStatus): void {
+    const prev = this.status.get(id);
     this.status.set(id, st);
+    // session.log: each install starting, finishing or failing (not plain checks).
+    const logged = st.kind === 'running' ? prev?.kind !== 'running' : (st.kind === 'done' && this.applying.has(id)) || (st.kind === 'failed' && (this.applying.has(id) || !!this.logDir));
+    if (logged) {
+      const detail = st.kind === 'done' ? st.detail : st.kind === 'failed' ? st.reason : '';
+      this.writeLog('session', `${id}: ${st.kind}${detail ? ` — ${detail}` : ''}`);
+      if (st.kind === 'running') this.applying.add(id);
+      else this.applying.delete(id);
+    }
     this.emit();
   }
 
@@ -534,7 +557,23 @@ export class Engine {
     l.push(...lines);
     if (l.length > LOG_LIMIT) l.splice(0, l.length - LOG_LIMIT);
     this.logs.set(id, l);
+    this.writeLog(id, ...lines);
     this.emit();
+  }
+
+  /** Appends to <logDir>/<name>.log in real mode; in order, best-effort, never throws. */
+  private writeLog(name: string, ...lines: string[]): void {
+    if (this.mode !== 'real' || lines.length === 0) return;
+    if (!this.logDir) this.logDir = `${this.sys.home}/Library/Logs/maclab/${logStamp(this.sys.now())}`;
+    const t = new Date(this.sys.now()).toISOString().slice(11, 19);
+    const text = lines.map((l) => `${t} ${l}\n`).join('');
+    const path = `${this.logDir}/${name}.log`;
+    this.logWrites = this.logWrites.then(() => this.sys.appendFile(path, text)).catch(() => {});
+  }
+
+  /** Resolves once every log line so far is on disk (tests, shutdown). */
+  flushLogs(): Promise<void> {
+    return this.logWrites;
   }
 
   private emit(): void {

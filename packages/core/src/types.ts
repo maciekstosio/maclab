@@ -29,6 +29,8 @@ export interface System {
   exists(path: string): Promise<boolean>;
   readFile(path: string): Promise<string | null>;
   writeFile(path: string, data: string): Promise<void>;
+  /** Appends, creating the file and its folders if needed (logs). */
+  appendFile(path: string, data: string): Promise<void>;
   makeTempDir(): Promise<string>;
   openUrl(url: string): Promise<void>;
   now(): number;
@@ -167,6 +169,8 @@ export interface ViewState {
   connect: ConnectInfo;
   user: string;
   message: string | null;
+  /** Real mode: this run's log folder, once something was logged. */
+  logDir: string | null;
 }
 
 export type Intent =
@@ -176,6 +180,7 @@ export type Intent =
   | { type: 'runStep'; id: string }
   | { type: 'retry'; id: string }
   | { type: 'open'; id: string }
+  | { type: 'openLogs' }
   | { type: 'refresh' }
   | { type: 'next' }
   | { type: 'back' }

@@ -259,7 +259,11 @@ launched from Finder has no shell PATH.
   Hybrid and test modes use `hybrid-state.json` / `test-state.json` (test mode
   keeps it in memory).
 - Per-step logs are kept in memory (last 200 lines) and shown in the UI.
-  TODO: also write `~/Library/Logs/maclab/<date>/<step>.log`.
+- Real mode also writes each run's logs to `~/Library/Logs/maclab/<date>_<time>/`
+  (UTC): `<step>.log` (timestamped output of that step's installs) and
+  `session.log` (each install starting / finishing / failing). The folder is
+  created on the first install, so opening maclab or checking writes nothing.
+  GUI "Open logs", TUI `l`. Hybrid and test modes never write logs.
 
 ## 5. Modes and overrides
 
@@ -356,7 +360,7 @@ Layers, cheapest first (`bun test packages`):
 
 - **M0 — Spike (done):** Exact evaluated and replaced (see §8).
 - **MVP (in progress):** engine, hybrid/test modes, real System, TUI and GUI for all screens — done.
-  Remaining: packaging + shim + install.sh; on-disk logs; real-machine pass in a VM;
+  Remaining: packaging + shim + install.sh (issue #1);
   verify T3 Code pairing copy; record guide GIFs.
 - **M1 — Packages:** Mobile package (Xcode via xcodes, simulators, CocoaPods,
   watchman, fastlane, Android SDK?), plus a package picker.

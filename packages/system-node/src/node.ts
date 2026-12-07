@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, writeFile, chmod } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readFile, writeFile, chmod } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ExecOptions, ExecResult, System } from '@maclab/core';
@@ -166,6 +166,11 @@ export class NodeSystem implements System {
   async writeFile(path: string, data: string): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, data);
+  }
+
+  async appendFile(path: string, data: string): Promise<void> {
+    await mkdir(dirname(path), { recursive: true });
+    await appendFile(path, data);
   }
 
   makeTempDir(): Promise<string> {

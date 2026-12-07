@@ -216,6 +216,11 @@ function Steps({ v }: { v: ViewState }) {
         <label className="toggle">
           <input type="checkbox" checked={cmds} onChange={(e) => setCmds(e.target.checked)} /> Show commands
         </label>
+        {v.logDir && (
+          <button type="button" className="ghost" onClick={() => send({ type: 'openLogs' })} title={v.logDir} data-testid="open-logs">
+            Open logs
+          </button>
+        )}
         <button type="button" className="ghost" onClick={() => send({ type: 'refresh' })} disabled={v.busy} data-testid="refresh">
           Check again
         </button>

@@ -49,6 +49,9 @@ export class NullSystem implements System {
   async writeFile(path: string, data: string): Promise<void> {
     this.files.set(path, data);
   }
+  async appendFile(path: string): Promise<void> {
+    this.violate(`append ${path}`);
+  }
   async makeTempDir(): Promise<string> {
     this.violate('mkdtemp');
   }
@@ -126,6 +129,9 @@ export class RecordingSystem implements System {
   async writeFile(path: string, data: string): Promise<void> {
     this.calls.push(`write ${path}`);
     this.files.set(path, data);
+  }
+  async appendFile(path: string, data: string): Promise<void> {
+    this.files.set(path, (this.files.get(path) ?? '') + data);
   }
   async makeTempDir(): Promise<string> {
     return `/tmp/maclab-test-${++this.tmp}`;

@@ -186,6 +186,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
       else if (input === 'n') dispatch({ type: 'next' });
       else if (input === 's') dispatch({ type: 'skip' });
       else if (input === 'b') dispatch({ type: 'back' });
+      else if (input === 'l' && v.logDir) dispatch({ type: 'openLogs' });
     },
     { isActive: interactive },
   );
@@ -290,6 +291,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
         </Box>
       )}
       {v.message && <Text color="yellow">{v.message}</Text>}
+      {v.logDir && v.steps.some((s) => s.status.kind === 'failed') && <Text dimColor>Logs: {v.logDir.replace(/^\/Users\/[^/]+/, '~')}</Text>}
       {panel && <OverridePanel v={v} sel={psel} />}
 
       <Box marginTop={1}>
@@ -304,6 +306,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
             v.canSkip ? 's: skip' : null,
             v.canNext ? 'n: next' : null,
             v.mode !== 'real' ? `o: ${panel ? 'close ' : ''}overrides` : null,
+            v.logDir ? 'l: logs' : null,
             'q: quit',
           ]
             .filter(Boolean)

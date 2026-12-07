@@ -66,6 +66,11 @@ export class ReadOnlySystem implements System {
     return this.inner.writeFile(path, data);
   }
 
+  async appendFile(path: string): Promise<void> {
+    this.refuse(`append ${path}`);
+    throw new Error(`maclab hybrid: refused to write ${path}`);
+  }
+
   async makeTempDir(): Promise<string> {
     this.refuse('make temp dir');
     throw new Error('maclab hybrid: refused to create files');

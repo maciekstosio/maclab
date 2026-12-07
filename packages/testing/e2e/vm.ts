@@ -5,6 +5,8 @@
 //   bun run e2e                          # Orca, default image
 //   bun run e2e -- --runner t3code
 //   bun run e2e -- --watch               # show the VM's screen in a window while it runs
+//   bun run e2e -- --record              # --watch + live output in a Terminal inside the VM, and a
+//                                        # screen recording of the VM window → results/<run>/recording.mov
 //   bun run e2e -- --keep                # leave the VM running to poke at (tart list / tart delete)
 //   bun run e2e -- --image <tart image>  # default: ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.2
 //
@@ -24,7 +26,8 @@ const runner = arg('runner', 'orca')!;
 const user = arg('user', 'admin')!;
 const password = arg('password', 'admin')!;
 const keep = process.argv.includes('--keep');
-const watch = process.argv.includes('--watch');
+const record = process.argv.includes('--record');
+const watch = record || process.argv.includes('--watch');
 
 const root = join(import.meta.dir, '..', '..', '..');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -61,10 +64,41 @@ const scpFrom = (src: string, dest: string) => sh('/usr/bin/scp', [...sshOpts, '
 /** Streams a long command's output live (the essentials take a while). */
 function sshLive(cmd: string): Promise<number> {
   console.log(`[vm] $ ${cmd.replace(password, '***')}`);
+  // Recording: also append to ~/e2e.log, which a Terminal inside the VM shows live.
+  const remote = record ? `set -o pipefail; echo '$ ${cmd.replace(password, '***').replace(/'/g, '')}' >> ~/e2e.log; ${cmd} 2>&1 | tee -a ~/e2e.log` : cmd;
   return new Promise((resolve) => {
-    const p = spawn('/usr/bin/ssh', [...sshOpts, `${user}@${ip}`, cmd], { env: sshEnv, stdio: ['ignore', 'inherit', 'inherit'] });
+    const p = spawn('/usr/bin/ssh', [...sshOpts, `${user}@${ip}`, remote], { env: sshEnv, stdio: ['ignore', 'inherit', 'inherit'] });
     p.on('exit', (c) => resolve(c ?? 1));
   });
+}
+
+/** The Tart window on the host: bounds in points, and its process. Needs no permission. */
+function tartWindow(): { pid: number; x: number; y: number; w: number; h: number } | null {
+  const js = `ObjC.import("CoreGraphics");
+    const l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
+    const w = l.filter((w) => w.kCGWindowLayer === 0 && /^tart$/i.test(w.kCGWindowOwnerName))
+      .sort((a, b) => b.kCGWindowBounds.Width * b.kCGWindowBounds.Height - a.kCGWindowBounds.Width * a.kCGWindowBounds.Height)[0];
+    w ? JSON.stringify({ pid: w.kCGWindowOwnerPID, x: w.kCGWindowBounds.X, y: w.kCGWindowBounds.Y, w: w.kCGWindowBounds.Width, h: w.kCGWindowBounds.Height }) : "null"`;
+  const r = sh('/usr/bin/osascript', ['-l', 'JavaScript', '-e', js], { quiet: true });
+  return r.code === 0 ? JSON.parse(r.stdout.trim()) : null;
+}
+
+/** Starts recording the VM window; returns a function that stops it and resolves when the file is written. */
+async function startRecording(file: string): Promise<() => Promise<void>> {
+  const win = tartWindow();
+  if (!win) throw new Error('--record: no Tart window found');
+  // Bring the VM window to the front (the recording is a screen region).
+  sh('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${win.pid}).activateWithOptions(3)`], { quiet: true });
+  await new Promise((r) => setTimeout(r, 1000));
+  // Skip the title bar (28pt): only the VM's screen.
+  const rect = `${win.x},${win.y + 28},${win.w},${win.h - 28}`;
+  console.log(`Recording the VM window (${rect}) → ${file}`);
+  const p = spawn('/usr/sbin/screencapture', ['-v', '-x', `-R${rect}`, file], { stdio: 'ignore' });
+  return () =>
+    new Promise((resolve) => {
+      p.on('exit', () => resolve());
+      p.kill('SIGINT');
+    });
 }
 
 async function main() {
@@ -79,6 +113,7 @@ async function main() {
   must(tart, ['clone', image, vm]);
   const run = spawn(tart, ['run', ...(watch ? [] : ['--no-graphics']), vm], { stdio: 'ignore', detached: true });
   run.unref();
+  let stopRecording: (() => Promise<void>) | null = null;
   try {
     ip = must(tart, ['ip', '--wait', '180', vm]).trim();
     console.log(`VM ${vm} at ${ip}`);
@@ -108,18 +143,34 @@ async function main() {
     scpTo(join(build, 'maclab-e2e'), 'maclab-e2e');
     scpTo(join(build, 'maclab-capture'), 'maclab-capture');
 
+    if (record) {
+      // A Terminal inside the VM, sized and placed by escape sequences (no Automation permission needed).
+      const watcher = `#!/bin/zsh\nprintf '\\e[3;0;0t\\e[8;46;120t'\nclear\necho 'maclab end-to-end test: live output'\necho\ntail -n +1 -f ~/e2e.log\n`;
+      must('/usr/bin/ssh', [...sshOpts, `${user}@${ip}`, 'cat > ~/watch.command && chmod +x ~/watch.command && : > ~/e2e.log && open ~/watch.command'], { env: sshEnv, input: watcher });
+      await new Promise((r) => setTimeout(r, 4000));
+      stopRecording = await startRecording(join(results, 'recording.mov'));
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
     await sshLive('./maclab-capture --label vm-fresh --out ~/fixtures-fresh');
     const code = await sshLive(`./maclab-e2e --i-am-a-vm --runner ${runner} --password '${password}' --out ~/report.json`);
     await sshLive('./maclab-capture --label vm-done --out ~/fixtures-done');
+    if (stopRecording) {
+      await new Promise((r) => setTimeout(r, 3000));
+      await stopRecording();
+      stopRecording = null;
+    }
 
     scpFrom('report.json', results);
     scpFrom('fixtures-fresh', results);
     scpFrom('fixtures-done', results);
+    scpFrom('Library/Logs/maclab', join(results, 'logs'));
     const report = existsSync(join(results, 'report.json')) ? JSON.parse(readFileSync(join(results, 'report.json'), 'utf8')) : null;
     console.log(`\n${code === 0 ? 'PASS' : 'FAIL'} on macOS ${report?.macos ?? '?'} — ${results}`);
     if (report) for (const [k, v] of Object.entries(report.timings)) console.log(`  ${k}: ${v}s`);
     process.exitCode = code;
   } finally {
+    await stopRecording?.();
     if (keep) {
       console.log(`Kept ${vm} running at ${ip}. Delete with: tart stop ${vm} && tart delete ${vm}`);
     } else {
