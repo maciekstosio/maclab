@@ -1,5 +1,5 @@
 import { OVERRIDE_SETS, ALL_STEPS } from './engine';
-import { FLOW, OVERRIDES, ROLES, type Mode, type Override, type Role, type ScreenId } from './types';
+import { DASHBOARD, FLOW, OVERRIDES, ROLES, type Mode, type Override, type Role, type ScreenId } from './types';
 
 export interface CliOptions {
   mode: Mode;
@@ -24,7 +24,7 @@ Modes (default: real — checks this Mac and changes it when you press Apply / S
   --test                 touch nothing at all, not even reads (every step needs an override; default --as fresh)
 
 Other:
-  --screen <id>          open a screen directly: ${FLOW.join(', ')}
+  --screen <id>          open a screen directly: ${[...FLOW, ...DASHBOARD].join(', ')}
   --role <role>          act as an ${ROLES.join(' or a ')} user (default: from your groups; test mode: admin)
   --speed <n>            simulated timing (1 realistic, 0 instant)
   --print                (TUI) render one frame and exit
@@ -68,7 +68,7 @@ export function parseCli(argv: string[]): CliOptions {
     } else if (is('screen')) {
       let v: string;
       [v, i] = value(i, 'screen');
-      if (!FLOW.includes(v as ScreenId)) throw new Error(`Unknown screen "${v}". Screens: ${FLOW.join(', ')}`);
+      if (![...FLOW, ...DASHBOARD].includes(v as ScreenId)) throw new Error(`Unknown screen "${v}". Screens: ${[...FLOW, ...DASHBOARD].join(', ')}`);
       o.screen = v as ScreenId;
     } else if (is('role')) {
       let v: string;

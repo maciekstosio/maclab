@@ -15,7 +15,10 @@ test('--test defaults to the fresh set', () => {
   const o = parseCli(['--test', '--screen', 'essentials']);
   expect(o.mode).toBe('test');
   expect(o.screen).toBe('essentials');
-  expect(Object.values(o.overrides).every((v) => v === 'missing')).toBe(true);
+  // Who is logged in is informational: it reads as fine in every set.
+  expect(Object.entries(o.overrides).every(([id, v]) => v === (id === 'doctor.sessions' ? 'done' : 'missing'))).toBe(true);
+  expect(parseCli(['--test', '--screen', 'doctor']).screen).toBe('doctor');
+  expect(parseCli(['--test', '--screen=updates']).screen).toBe('updates');
 });
 test('--role overrides role detection', () => {
   expect(parseCli([]).role).toBeNull();

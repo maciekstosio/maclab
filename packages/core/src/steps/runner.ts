@@ -43,7 +43,7 @@ function recipe(ctx: StepContext): RunnerRecipe {
 export const appsDir = (sys: Pick<System, 'home'>, role: Role) => (role === 'standard' ? `${sys.home}/Applications` : '/Applications');
 
 /** The installed runner: /Applications counts for everyone, then this user's ~/Applications. */
-async function installedApp(ctx: StepContext, r: RunnerRecipe): Promise<string | null> {
+export async function installedApp(ctx: StepContext, r: RunnerRecipe): Promise<string | null> {
   for (const dir of ['/Applications', `${ctx.sys.home}/Applications`]) {
     const path = `${dir}/${r.app}`;
     if (await ctx.sys.exists(path)) return path;
@@ -70,10 +70,12 @@ export const runnerSteps: StepDef[] = [
   {
     id: 'runner.app',
     screen: 'runner',
+    alsoOn: ['doctor'],
     title: 'Install runner',
     goal: (c) => `${c.runner ? RUNNERS[c.runner].name : 'The runner'} installed`,
     why: 'Downloads the latest release from GitHub, verifies its checksum and installs it in Applications (your own ~/Applications in a standard account). It updates itself afterwards.',
     mode: 'auto',
+    appliesTo: (c) => !!c.runner,
     commands: (c, sys, role) => {
       const r = c.runner ? RUNNERS[c.runner] : null;
       if (!r) return ['# choose a runner'];
@@ -111,10 +113,12 @@ export const runnerSteps: StepDef[] = [
   {
     id: 'runner.login',
     screen: 'runner',
+    alsoOn: ['doctor'],
     title: 'Open at login',
     goal: 'Opens when you log in',
     why: 'Starts the runner whenever you log in (automatic login included), so it is there after a reboot.',
     mode: 'auto',
+    appliesTo: (c) => !!c.runner,
     dependsOn: ['runner.app'],
     commands: (c, sys) => [
       `# write ${agentPath(sys.home)}`,
@@ -152,6 +156,7 @@ export const accountSteps: StepDef[] = [
   {
     id: 'account.claude',
     screen: 'accounts',
+    alsoOn: ['doctor'],
     title: 'Claude',
     goal: 'Logged in',
     why: 'Signs Claude Code in with your Anthropic account. A browser window opens on this Mac.',
@@ -179,6 +184,7 @@ export const accountSteps: StepDef[] = [
   {
     id: 'account.codex',
     screen: 'accounts',
+    alsoOn: ['doctor'],
     title: 'Codex',
     goal: 'Logged in',
     why: 'Signs Codex in with your ChatGPT account. A browser window opens on this Mac.',

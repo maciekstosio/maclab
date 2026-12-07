@@ -7,45 +7,46 @@ async function version(ctx: StepContext, cmd: string, args = ['--version']) {
   return r.code === 0 ? { ok: true, detail: firstLine(r.stdout) || 'installed' } : { ok: false, detail: 'not installed' };
 }
 
+export type BrewSubcommand = 'install' | 'upgrade';
+
 /**
  * The root script a standard user (after Unlock) runs brew through: Homebrew
  * refuses root and must stay single-owner, so it runs as the owner of its prefix.
  */
-export function brewAsOwnerScript(args: string[]): string {
+export function brewAsOwnerScript(args: string[], sub: BrewSubcommand = 'install'): string {
   return [
     'set -e',
     `owner=$(${PATHS.stat} -f %Su ${PATHS.homebrewPrefix})`,
     'if [ -z "$owner" ] || [ "$owner" = root ]; then echo "Homebrew has no admin owner ($owner)" >&2; exit 1; fi',
     // Homebrew needs a working directory its owner can read.
     'cd /',
-    `${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${[PATHS.brew, 'install', ...args].map(quote).join(' ')}`,
+    `${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${[PATHS.brew, sub, ...args].map(quote).join(' ')}`,
   ].join('\n');
 }
 
-const brewCommand = (args: string[]) => (_c: unknown, _sys: unknown, role: Role) =>
-  role === 'standard'
-    ? [`# as administrator: sudo -H -u <Homebrew's owner> ${PATHS.brew} install ${args.join(' ')}`]
-    : [`${PATHS.brew} install ${args.join(' ')}`];
+export const brewCommand = (args: string[], sub: BrewSubcommand = 'install') => (_c: unknown, _sys: unknown, role: Role) => {
+  const line = [PATHS.brew, sub, ...args].join(' ');
+  return role === 'standard' ? [`# as administrator: sudo -H -u <Homebrew's owner> ${line}`] : [line];
+};
 
-async function brewInstall(ctx: StepContext, args: string[]) {
+/** brew install/upgrade: directly for an admin; for a standard user (after Unlock) as Homebrew's owner, never as root. */
+export async function brewRun(ctx: StepContext, sub: BrewSubcommand, args: string[], reason: string, timeoutMs = 30 * 60_000) {
   ctx.progress('installing');
   if (ctx.role === 'admin') {
-    await must(ctx, PATHS.brew, ['install', ...args], 30 * 60_000);
+    await must(ctx, PATHS.brew, [sub, ...args], timeoutMs);
     return;
   }
-  // Standard user: only reachable after Unlock; runs as Homebrew's owner, never as root.
-  const r = await ctx.sys.execAsAdmin(brewAsOwnerScript(args), {
-    reason: `install ${args.at(-1)}`,
-    onLine: (l) => ctx.log(l),
-    timeoutMs: 30 * 60_000,
-  });
+  const r = await ctx.sys.execAsAdmin(brewAsOwnerScript(args, sub), { reason, onLine: (l) => ctx.log(l), timeoutMs });
   if (r.code !== 0) throw new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'brew failed');
 }
+
+const brewInstall = (ctx: StepContext, args: string[]) => brewRun(ctx, 'install', args, `install ${args.at(-1)}`);
 
 export const essentialSteps: StepDef[] = [
   {
     id: 'tool.clt',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'Xcode Command Line Tools',
     goal: 'Installed',
     why: 'Compilers, git and headers that Homebrew and almost every developer tool need.',
@@ -97,6 +98,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.homebrew',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'Homebrew',
     goal: 'Installed',
     why: 'The package manager maclab uses for the other tools, and you will for everything else.',
@@ -132,6 +134,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.gh',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'GitHub CLI',
     goal: 'Installed',
     why: 'Clone, review and open pull requests from the terminal; agents use it too.',
@@ -145,6 +148,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.mise',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'mise',
     goal: 'Installed',
     why: 'Installs per-project Node, Ruby, Java and more without fighting system versions.',
@@ -158,6 +162,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.tailscale',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'Tailscale',
     goal: 'Installed',
     why: 'Gives this Mac a private address your phone can reach from anywhere, with no open ports.',
@@ -182,6 +187,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.claude',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'Claude Code',
     goal: 'Installed',
     why: 'Anthropic\'s coding agent CLI. Both runners drive it.',
@@ -201,6 +207,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.codex',
     screen: 'essentials',
+    alsoOn: ['doctor'],
     title: 'Codex',
     goal: 'Installed',
     why: 'OpenAI\'s coding agent CLI. Both runners drive it.',

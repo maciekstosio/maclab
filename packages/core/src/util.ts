@@ -26,7 +26,13 @@ export const PATHS = {
   sysadminctl: '/usr/sbin/sysadminctl',
   sudo: '/usr/bin/sudo',
   stat: '/usr/bin/stat',
+  who: '/usr/bin/who',
+  df: '/bin/df',
+  pgrep: '/usr/bin/pgrep',
+  open: '/usr/bin/open',
   homebrewPrefix: '/opt/homebrew',
+  /** macOS Software Update's own preferences (pending updates, automatic installs). */
+  softwareUpdatePrefs: '/Library/Preferences/com.apple.SoftwareUpdate',
 } as const;
 
 /** The standard account maclab creates for the AI tools. */
@@ -50,9 +56,9 @@ export async function must(ctx: StepContext, cmd: string, args: string[], timeou
 }
 
 /** Quiet exec for checks (no log). */
-export async function probe(ctx: StepContext, cmd: string, args: string[]): Promise<ExecResult> {
+export async function probe(ctx: StepContext, cmd: string, args: string[], env?: Record<string, string>): Promise<ExecResult> {
   try {
-    return await ctx.sys.exec(cmd, args, { timeoutMs: 15000 });
+    return await ctx.sys.exec(cmd, args, { timeoutMs: 15000, ...(env ? { env } : {}) });
   } catch (e) {
     return { code: 127, stdout: '', stderr: (e as Error).message };
   }
@@ -101,6 +107,9 @@ export function parseLatestMacYml(text: string): { version: string; files: { url
 export function isReadOnlyCommand(cmd: string, args: string[], home: string): boolean {
   const a = args.join(' ');
   const version = ['--version'];
+  /** An app's executable name: `defaults read {/Applications,~/Applications}/<X>.app/Contents/Info CFBundleExecutable`. */
+  const appInfo = (p: string) => ['/Applications/', `${home}/Applications/`].some((d) => p.startsWith(d) && /^[\w .()-]+\.app\/Contents\/Info$/.test(p.slice(d.length)));
+  const bundleExecutable = args.length === 3 && args[0] === 'read' && args[2] === 'CFBundleExecutable' && appInfo(args[1]!);
   switch (cmd) {
     case PATHS.pmset:
       return a === '-g';
@@ -110,15 +119,22 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
       return (
         a === '-currentHost read com.apple.screensaver idleTime' ||
         a === 'read /Library/Preferences/com.apple.loginwindow autoLoginUser' ||
-        a === 'read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString'
+        a === 'read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString' ||
+        a === `read ${PATHS.softwareUpdatePrefs} RecommendedUpdates` ||
+        a === `read ${PATHS.softwareUpdatePrefs} LastSuccessfulDate` ||
+        a === `read ${PATHS.softwareUpdatePrefs} AutomaticallyInstallMacOSUpdates` ||
+        bundleExecutable
       );
     case PATHS.fdesetup:
       return a === 'status';
     case PATHS.xcodeSelect:
       return a === '-p';
+    // `outdated` changes nothing installed; brew may refresh its package index cache, mise its version cache.
     case PATHS.brew:
-    case PATHS.gh:
+      return a === '--version' || a === 'outdated --json=v2';
     case PATHS.mise:
+      return a === '--version' || a === 'outdated --json';
+    case PATHS.gh:
       return a === version.join(' ');
     case PATHS.codex:
       return a === '--version' || a === 'login status';
@@ -131,6 +147,14 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
       return /^-z -G 1 127\.0\.0\.1 \d+$/.test(a);
     case PATHS.id:
       return a === '-u' || a === '-Gn';
+    case PATHS.stat:
+      return a === '-f %Su /dev/console';
+    case PATHS.who:
+      return args.length === 0;
+    case PATHS.df:
+      return a === '-k /';
+    case PATHS.pgrep:
+      return args.length === 2 && args[0] === '-x' && /^[\w .()-]+$/.test(args[1]!);
     case PATHS.dscl:
       return a === `. -read /Users/${AGENT_ACCOUNT} UniqueID`;
     case PATHS.dseditgroup:
@@ -139,7 +163,7 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
         a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_ssh` ||
         a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_screensharing`
       );
-    case '/usr/bin/open':
+    case PATHS.open:
       return args.length === 2 && args[0] === '-a' && /^[\w .-]+$/.test(args[1]!);
     default:
       return false;

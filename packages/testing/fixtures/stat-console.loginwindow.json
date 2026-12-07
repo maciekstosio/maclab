@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/stat -f %Su /dev/console",
+  "code": 0,
+  "stdout": "root\n",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Nobody logged in at the screen (login window): the console belongs to root."
+}

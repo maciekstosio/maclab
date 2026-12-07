@@ -61,6 +61,15 @@ describe('the allowlist rejects changes', () => {
     [PATHS.dseditgroup, ['-o', 'edit', '-a', 'agent', '-t', 'user', 'admin']],
     [PATHS.sysadminctl, ['-addUser', 'agent']],
     [PATHS.id, ['-u', 'agent']],
+    [PATHS.brew, ['upgrade']],
+    [PATHS.mise, ['upgrade']],
+    [PATHS.defaults, ['write', PATHS.softwareUpdatePrefs, 'AutomaticallyInstallMacOSUpdates', '-bool', 'false']],
+    [PATHS.defaults, ['read', '/etc/../Library/Keychains/x.app/Contents/Info', 'CFBundleExecutable']],
+    [PATHS.defaults, ['read', '/Applications/../x.app/Contents/Info', 'CFBundleExecutable']],
+    [PATHS.pgrep, ['-x', 'Orca;', 'kill']],
+    [PATHS.pgrep, ['-f', 'Orca']],
+    [PATHS.open, ['-a', '/Applications/Orca.app']],
+    [PATHS.who, ['-a', 'x']],
   ])('%s %p', (cmd, args) => {
     expect(isReadOnlyCommand(cmd, args, '/Users/admin')).toBe(false);
   });

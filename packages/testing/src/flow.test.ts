@@ -1,6 +1,6 @@
 // The engine's flow, in test mode: every step overridden, the System never touched.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ALL_STEPS, Engine, FLOW, OVERRIDE_SETS, type Intent, type Override, type Prompt, type Role, type ScreenId, type ViewState } from '@maclab/core';
+import { ALL_STEPS, DASHBOARD, Engine, FLOW, OVERRIDE_SETS, type Intent, type Override, type Prompt, type Role, type ScreenId, type ViewState } from '@maclab/core';
 import { NullSystem } from './systems';
 
 const ids = ALL_STEPS.map((s) => s.id);
@@ -181,8 +181,8 @@ describe('re-runs and choices', () => {
 
   test('override panel lists every step and can reset one', async () => {
     const { engine, view } = await setup('fresh');
-    // The agent account step only applies once "create" is chosen.
-    expect(view().allSteps.map((s) => s.id)).toEqual(ALL_STEPS.filter((s) => s.id !== 'account.agent').map((s) => s.id));
+    // The agent account step only applies once "create" is chosen; the runner's steps once a runner is.
+    expect(view().allSteps.map((s) => s.id)).toEqual(ALL_STEPS.filter((s) => s.id !== 'account.agent' && !['runner.app', 'runner.login', 'doctor.runner-running'].includes(s.id)).map((s) => s.id));
     await engine.dispatch({ type: 'override', id: 'tool.gh', value: 'done' });
     expect(view().allSteps.find((s) => s.id === 'tool.gh')!.override).toBe('done');
     await engine.dispatch({ type: 'overrideAll', value: 'done' });
@@ -317,5 +317,97 @@ describe('standard user', () => {
   test('a saved admin-only screen falls back to the first screen', async () => {
     const { view } = await setup('fresh', { role: 'standard', state: { screen: 'agent', choices: { preset: null, runner: null } } });
     expect(view().screen).toBe('runner');
+  });
+});
+
+describe('dashboard', () => {
+  const STATE = '/Users/admin/.config/maclab/test-state.json';
+  const done = { screen: 'ready', choices: { preset: 'gui-host', runner: 'orca', agent: 'self' } };
+
+  test('finishing the wizard saves setupDone (state v3) and opens the Doctor, now and next time', async () => {
+    const { engine, view, sys } = await setup('done', { state: done });
+    expect(view().screen).toBe('ready');
+    expect(view().setupDone).toBe(false);
+    expect(view().canNext).toBe(true);
+    await engine.dispatch({ type: 'next' });
+    expect(view().screen).toBe('doctor');
+    expect(view().setupDone).toBe(true);
+    expect(view().dashboard).toEqual(DASHBOARD);
+    // No Next / Skip on the dashboard; the wizard stays reachable.
+    expect(view().canNext).toBe(false);
+    expect(view().canSkip).toBe(false);
+    await engine.dispatch({ type: 'goto', screen: 'essentials' });
+    expect(view().screen).toBe('essentials');
+    const saved = JSON.parse((await sys.readFile(STATE))!);
+    expect(saved).toMatchObject({ version: 3, setupDone: true, screen: 'essentials' });
+
+    const again = new Engine(sys, { overrides: OVERRIDE_SETS.done!.overrides(ids) });
+    await again.start();
+    expect(again.view().screen).toBe('doctor');
+    again.stop();
+  });
+
+  test('version 2 files load with setup not done: resume in the wizard', async () => {
+    const { view } = await setup('done', { state: { version: 2, ...done } });
+    expect(view().screen).toBe('ready');
+    expect(view().setupDone).toBe(false);
+  });
+
+  test('Doctor: its own items first, then setup steps that should still hold; Fix all fixes what maclab can', async () => {
+    const { engine, view, step, statuses } = await setup('fresh', { state: { version: 3, setupDone: true, ...done } });
+    expect(view().screen).toBe('doctor');
+    const shown = view().steps.map((s) => s.id);
+    expect(shown.slice(0, 4)).toEqual(['doctor.sessions', 'doctor.disk', 'doctor.runner-running', 'doctor.autoupdate']);
+    for (const id of ['preset.sleep', 'preset.firewall', 'tool.homebrew', 'tool.gh', 'tailscale.connected', 'remote.ssh', 'remote.screensharing', 'runner.app', 'runner.login', 'account.claude', 'account.codex'])
+      expect(shown).toContain(id);
+    for (const id of ['account.agent', 'update.brew', 'update.macos']) expect(shown).not.toContain(id);
+    expect(step('doctor.sessions').status.kind).toBe('done'); // informational: fine in every set
+    expect(step('preset.sleep').screen).toBe('preset');
+
+    await engine.dispatch({ type: 'applyAll' });
+    // Auto items are fixed (one password prompt for the admin settings); guided, action and info ones are left.
+    expect(statuses()).toMatchObject({
+      'preset.sleep': 'done',
+      'doctor.autoupdate': 'done',
+      'tool.gh': 'done',
+      'runner.app': 'done',
+      'doctor.runner-running': 'done',
+      'remote.ssh': 'missing',
+      'account.claude': 'missing',
+      'doctor.disk': 'missing',
+    });
+  });
+
+  test('Updates: nothing runs until pressed; Upgrade all runs that one', async () => {
+    const { engine, view, step, statuses } = await setup('fresh', { state: { version: 3, setupDone: true, ...done }, extra: { 'tool.mise': 'done' } });
+    await engine.dispatch({ type: 'goto', screen: 'updates' });
+    expect(view().steps.map((s) => s.id)).toEqual(['update.macos', 'update.brew', 'update.mise']);
+    expect(view().canNext).toBe(false);
+    await engine.dispatch({ type: 'applyAll' });
+    expect(Object.values(statuses())).toEqual(['missing', 'missing', 'missing']);
+    await engine.dispatch({ type: 'runStep', id: 'update.mise' });
+    expect(statuses()['update.mise']).toBe('done');
+    expect(step('update.mise').log.join('\n')).toContain('[simulated] $ /opt/homebrew/bin/mise upgrade');
+  });
+
+  test('admin who handed the runner to an agent account: no runner or logins on their Doctor', async () => {
+    const { engine, view } = await setup('fresh', { state: { version: 3, setupDone: true, screen: 'ready', choices: { preset: 'gui-host', runner: null, agent: 'create' } } });
+    await engine.dispatch({ type: 'goto', screen: 'doctor' });
+    const shown = view().steps.map((s) => s.id);
+    expect(shown).toContain('tool.claude');
+    for (const id of ['runner.app', 'runner.login', 'account.claude', 'doctor.runner-running']) expect(shown).not.toContain(id);
+  });
+
+  test('standard user: machine-wide items are managed on the Doctor and Updates; per-user ones are not', async () => {
+    const { engine, step } = await setup('fresh', { role: 'standard', state: { version: 3, setupDone: true, ...done } });
+    expect(step('preset.sleep').managed).toBe(true);
+    expect(step('doctor.autoupdate').managed).toBe(true);
+    expect(step('tool.gh').managed).toBe(true);
+    expect(step('doctor.runner-running').managed).toBe(false);
+    expect(step('account.claude').managed).toBe(false);
+    await engine.dispatch({ type: 'goto', screen: 'updates' });
+    expect(step('update.brew').managed).toBe(true);
+    expect(step('update.mise').managed).toBe(false);
+    expect(step('update.brew').commands[0]).toContain("sudo -H -u <Homebrew's owner> /opt/homebrew/bin/brew upgrade");
   });
 });

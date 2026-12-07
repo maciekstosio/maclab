@@ -72,6 +72,16 @@ await page.waitForSelector('[data-testid="step-account.agent"].done');
 await click('next');
 await page.getByTestId('ready').waitFor();
 await shot('9-ready-admin-handoff');
+
+// Finishing setup opens the dashboard: Doctor, then Updates.
+await click('done');
+await page.getByTestId('step-doctor.sessions').waitFor();
+await page.waitForFunction(() => !document.querySelector('.step.checking'));
+await shot('14-doctor');
+await click('nav-updates');
+await page.getByTestId('step-update.brew').waitFor();
+await page.waitForFunction(() => !document.querySelector('.step.checking'));
+await shot('15-updates');
 await app.close();
 
 // A standard user: the per-user part, machine-wide screens greyed until Unlock.
@@ -102,4 +112,19 @@ await p2.getByTestId('apply').click();
 await p2.waitForFunction(() => document.querySelectorAll('.step.done').length >= 7, null, { timeout: 30000 });
 await shot2('13-standard-unlocked-installed');
 await std.close();
+
+// A mixed Doctor (partial set), as a standard user who hasn't unlocked: machine-wide rows are managed.
+const mixed = await electron.launch({
+  executablePath: join(root, 'node_modules/.bin/electron'),
+  args: [root, '--test', '--as', 'partial', '--role', 'standard', '--screen', 'doctor'],
+  env: { ...process.env, MACLAB_DEBUG: '1' },
+});
+const p3 = await mixed.firstWindow();
+await p3.getByTestId('step-doctor.sessions').waitFor();
+await p3.waitForFunction(() => !document.querySelector('.step.checking'));
+await p3.screenshot({ path: join(shots, 'drive-16-doctor-standard.png') });
+await p3.getByTestId('nav-updates').click();
+await p3.getByTestId('step-update.brew').waitFor();
+await p3.screenshot({ path: join(shots, 'drive-17-updates-standard.png') });
+await mixed.close();
 console.log('screenshots in', shots);

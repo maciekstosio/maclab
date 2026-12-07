@@ -22,6 +22,7 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.sleep',
     screen: 'preset',
+    alsoOn: ['doctor'],
     title: 'Never sleep',
     goal: 'Never sleeps',
     why: 'A sleeping Mac drops off the network and stops running agents. The display may still turn off.',
@@ -37,6 +38,7 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.autorestart',
     screen: 'preset',
+    alsoOn: ['doctor'],
     title: 'Start after power failure',
     goal: 'Turns itself on when power comes back',
     why: 'When power comes back, the Mac turns itself on instead of waiting for someone to press the button.',
@@ -54,6 +56,7 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.firewall',
     screen: 'preset',
+    alsoOn: ['doctor'],
     title: 'Firewall',
     goal: (c) => (isSecure(c) ? 'Firewall and stealth mode on' : 'Firewall on'),
     why: 'Blocks unexpected incoming connections. Tailscale, SSH and Screen Sharing keep working. The Secure preset also turns on stealth mode (no reply to pings).',
@@ -76,6 +79,7 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.screensaver',
     screen: 'preset',
+    alsoOn: ['doctor'],
     title: 'No screensaver',
     goal: 'Screensaver off',
     why: 'A screensaver over Screen Sharing is just in the way; the display can still sleep.',
@@ -94,6 +98,7 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.filevault',
     screen: 'preset',
+    alsoOn: ['doctor'],
     title: 'FileVault',
     goal: (c) => (isSecure(c) ? 'FileVault on' : 'FileVault off, so the Mac can log in by itself'),
     why: 'Disk encryption. With it on, the Mac cannot log in by itself after a restart: it waits at the unlock screen.',
@@ -120,6 +125,7 @@ export const presetSteps: StepDef[] = [
   {
     id: 'preset.autologin',
     screen: 'preset',
+    alsoOn: ['doctor'],
     title: 'Automatic login',
     goal: 'Logs in automatically after a restart',
     why: 'Logs your account in at boot so the GUI session (Xcode, Simulator, your runner) is always there.',
@@ -131,7 +137,7 @@ export const presetSteps: StepDef[] = [
       instructions: [
         'FileVault must be off first.',
         'Open System Settings → Users & Groups.',
-        'Set "Automatically log in as" to your account and enter your password.',
+        'Set "Automatically log in as" to the account whose desktop should be there after a restart, and enter its password.',
       ],
       settingsUrl: 'x-apple.systempreferences:com.apple.Users-Groups-Settings.extension',
       openLabel: 'Open Users & Groups',
@@ -139,7 +145,8 @@ export const presetSteps: StepDef[] = [
     async check(ctx) {
       const r = await probe(ctx, PATHS.defaults, ['read', '/Library/Preferences/com.apple.loginwindow', 'autoLoginUser']);
       const who = r.code === 0 ? r.stdout.trim() : '';
-      const ok = who === ctx.sys.user;
+      // Any account counts: which one should log in (admin or agent) is still open (SPEC §11.3).
+      const ok = !!who;
       return { ok, detail: who ? `Logs in automatically as ${who}` : 'Automatic login is off' };
     },
   },
