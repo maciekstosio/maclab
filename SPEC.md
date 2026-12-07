@@ -488,9 +488,10 @@ Layers, cheapest first (`bun test packages`):
 - **M2 — Dashboard (in progress):** Doctor, Updates, menu bar icon, GUI + TUI
   (§11.2) — engine, both UIs and tests done. Remaining: start at login (needs
   packaging, issue #1), real-Mac check of the update rows, Xcode (M3).
-- **M3 — Packages (in progress):** built-in groups Mobile / Web / Backend / AI.
-  Packages screen with Homebrew and mise items done; Xcode, iOS Simulator and
-  the Android SDK remain (§11.2).
+- **M3 — Packages (done, one real check left):** built-in groups Mobile / Web /
+  Backend / AI, Xcode via xcodes, iOS Simulator, Android SDK (§11.2). VM e2e
+  installs Redis, uv, Java and the Android SDK for real. Remaining: one real
+  Xcode install with an Apple ID (can't run in the VM).
 - **M4 — Settings per account.**
 
 ## 10. Open questions
