@@ -331,6 +331,8 @@ describe('package checks', () => {
     await shared.writeFile(PATHS.etcPaths, '/usr/local/share/mise/shims\n/usr/local/bin\n/usr/bin\n');
     expect(await check('pkg.node', shared)).toEqual({ ok: true, detail: '26.14.0 (shared)' });
     expect(await check('pkg.node', answering({ [LS('node')]: 'mise-ls-node' }))).toEqual({ ok: false, detail: '26.13.1 for your account only' });
+    // Installed but not requested by the system config (a failed `config set`, seen in the VM): other accounts can't run it.
+    expect(await check('pkg.uv', answering({ [LS('uv')]: 'mise-ls-uv.unrequested' }))).toEqual({ ok: false, detail: '0.13.13 (shared), not in /etc/mise/config.toml' });
     expect(await check('pkg.uv', answering({ [LS('uv')]: 'mise-ls-uv.missing' }))).toEqual({ ok: false, detail: 'not installed' });
     expect(await check('pkg.rust', answering({ [LS('rust')]: 'mise-ls-node' }))).toEqual({ ok: true, detail: '26.13.1 (mise)' });
     expect(isReadOnlyCommand(PATHS.mise, ['ls', '--installed', '--json', 'node'], HOME)).toBe(true);

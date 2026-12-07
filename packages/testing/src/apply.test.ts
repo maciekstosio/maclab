@@ -1,6 +1,6 @@
 // What each install would run, recorded instead of executed.
 import { describe, expect, test } from 'bun:test';
-import { ALL_STEPS, Engine, PATHS, androidEmulatorScript, latestCltLabel, parseLatestMacYml, shimsOnPathScript, type Choices, type StepContext } from '@maclab/core';
+import { ALL_STEPS, Engine, PATHS, androidEmulatorScript, latestCltLabel, parseLatestMacYml, miseSystemConfigScript, shimsOnPathScript, type Choices, type StepContext } from '@maclab/core';
 import { fixture } from './fixtures';
 import { RecordingSystem } from './systems';
 
@@ -424,9 +424,9 @@ describe('packages', () => {
     expect(sys.calls).toHaveLength(1);
     const script = sys.calls[0]!.slice('(admin) '.length);
     for (const part of [
-      'export HOME=/var/root/.maclab-mise MISE_SYSTEM_PACKAGES_SUDO=false',
+      'export HOME=/var/root/.maclab-mise MISE_SYSTEM_PACKAGES_SUDO=false MISE_YES=1',
       `${PATHS.mise} install --system node@lts`,
-      `${PATHS.mise} config set --system tools.node lts`,
+      `awk -v line='node = "lts"'`,
       `${PATHS.mise} reshim --system`,
       `grep -qx '/usr/local/share/mise/shims' /etc/paths || { { echo '/usr/local/share/mise/shims'; cat /etc/paths; } > /etc/paths.maclab`,
     ])
@@ -441,6 +441,21 @@ describe('packages', () => {
     const script = shimsOnPathScript().replaceAll('/etc/paths', paths);
     for (let i = 0; i < 2; i++) expect(Bun.spawnSync(['/bin/bash', '-c', script]).exitCode).toBe(0);
     expect(require('node:fs').readFileSync(paths, 'utf8')).toBe('/usr/local/share/mise/shims\n/usr/local/bin\n/usr/bin\n/bin\n');
+  });
+
+  test('the system config edit: under [tools], once per tool, other tables kept', () => {
+    const dir = Bun.spawnSync(['/usr/bin/mktemp', '-d']).stdout.toString().trim();
+    const cfg = `${dir}/mise/config.toml`;
+    const run = (tool: string, version: string) => Bun.spawnSync(['/bin/bash', '-c', miseSystemConfigScript(tool, version).replaceAll('/etc/mise', `${dir}/mise`)]).exitCode;
+    const read = () => require('node:fs').readFileSync(cfg, 'utf8');
+    expect(run('node', 'lts')).toBe(0);
+    expect(read()).toBe('[tools]\nnode = "lts"\n');
+    expect(run('uv', 'latest')).toBe(0);
+    expect(run('node', '22')).toBe(0);
+    expect(read()).toBe('[tools]\nuv = "latest"\nnode = "lts"\n');
+    require('node:fs').writeFileSync(cfg, '[settings]\nexperimental = true\n\n[tools]\npython = "3.13"\n\n[env]\nFOO = "1"\n');
+    expect(run('java', 'zulu-17')).toBe(0);
+    expect(read()).toBe('[settings]\nexperimental = true\n\n[tools]\njava = "zulu-17"\npython = "3.13"\n\n[env]\nFOO = "1"\n');
   });
 
   test('Rust: `mise use -g` for this account, no admin', async () => {

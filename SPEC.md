@@ -634,9 +634,11 @@ Implemented (M3, third part: shared packages, decided 2026-12-07 "Admin only"):
   so Unlock for a standard user). One root script: mise's own state in
   `/var/root/.maclab-mise` (`HOME`, `MISE_SYSTEM_PACKAGES_SUDO=false`),
   `mise install --system <tool>@<version>` (→ `/usr/local/share/mise/installs`,
-  root-owned, readable by all), `mise config set --system tools.<tool> <version>`
-  (→ `/etc/mise/config.toml`, every account's default, lowest precedence: an
-  account can still `mise use -g` its own version), `mise reshim --system`, and
+  root-owned, readable by all), `<tool> = "<version>"` added under `[tools]` in
+  `/etc/mise/config.toml` (every account's default, lowest precedence: an account
+  can still `mise use -g` its own version; written by the script, since `mise
+  config set --system` refuses the untrusted system config even with
+  `MISE_TRUSTED_CONFIG_PATHS`, seen in the VM; readers need no trust), `mise reshim --system`, and
   `/usr/local/share/mise/shims` as the first line of `/etc/paths`. First, not
   `/etc/paths.d`: path_helper appends those after `/usr/bin`, whose `python3` and
   `java` are macOS stubs (seen in the VM). Check: an installed version whose

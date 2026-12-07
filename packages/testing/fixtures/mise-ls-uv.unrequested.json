@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/mise ls --installed --json uv",
+  "code": 0,
+  "stdout": "[\n  {\n    \"version\": \"0.13.13\",\n    \"install_path\": \"/usr/local/share/mise/installs/uv/0.13.13\",\n    \"installed\": true,\n    \"active\": false\n  }\n]\n",
+  "stderr": "",
+  "source": "vm",
+  "note": "Installed with `mise install --system` but not in /etc/mise/config.toml (mise refused to edit the untrusted config). Shape from a Tart VM run."
+}

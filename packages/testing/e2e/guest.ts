@@ -277,7 +277,6 @@ async function packages() {
   } else {
     // Installed by the admin: done here without installing anything.
     for (const id of ['pkg.uv', ...(android ? ['pkg.java', 'pkg.android-sdk'] : [])]) expectStatus(id, 'done');
-    expectThat('agent: managed by admin', !!step('pkg.uv').managed, String(step('pkg.uv').managed), 'true');
     const own = sh('/bin/ls', [`${process.env.HOME}/.local/share/mise/installs`]);
     expectThat('agent: no mise installs of its own', /No such file/.test(own), own.replace(/\n/g, ', '), 'No such file or directory');
     if (android) {

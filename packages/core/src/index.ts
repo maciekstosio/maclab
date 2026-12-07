@@ -11,7 +11,7 @@ export { androidSdkScript, androidEmulatorScript } from './steps/mobile';
 export { packageSteps, PACKAGES, PACKAGE_GROUPS, parseMiseInstalled, parseMiseShared, miseSystemScript, type PackageDef, type PackageGroup } from './steps/packages';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
-export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, shimsOnPathScript, parseLatestMacYml, quote } from './util';
+export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, miseSystemConfigScript, shimsOnPathScript, parseLatestMacYml, quote } from './util';
 export { tailscaleStatus } from './steps/guided';
 export { launchAgentPlist } from './steps/runner';
 
