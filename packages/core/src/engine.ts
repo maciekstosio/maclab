@@ -24,6 +24,7 @@ import type {
   ViewState,
 } from './types';
 import { DASHBOARD, FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES } from './types';
+import { AGENT_ACCOUNT, accountNameError } from './util';
 
 export const ALL_STEPS: StepDef[] = [
   ...presetSteps,
@@ -71,7 +72,7 @@ export function dependencyOrder(steps: StepDef[]): StepDef[] {
 /** Needs administrator rights: admin batches, password installs and Homebrew. */
 export const needsAdmin = (s: StepDef) => !!s.admin || !!s.password || !!s.brew;
 
-const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null, loginAs: null };
+const EMPTY_CHOICES: Choices = { preset: null, runner: null, agent: null, loginAs: null, agentName: null };
 
 /** Who is logged in is informational: it always reads as fine, so every set has it done. */
 const ALWAYS_DONE = ['doctor.sessions'];
@@ -295,6 +296,20 @@ export class Engine {
         this.emit(); // the flow changed, even if this screen has no steps to check
         await this.checkScreen();
         return;
+      case 'nameAgent': {
+        if (this.busy || this.role !== 'admin') return;
+        const name = intent.name.trim();
+        const error = accountNameError(name, this.sys.user);
+        if (error) {
+          this.message = error;
+          this.emit();
+          return;
+        }
+        this.choices.agentName = name === AGENT_ACCOUNT ? null : name;
+        await this.save();
+        await this.checkScreen();
+        return;
+      }
       case 'choose': {
         if (this.busy) return;
         const step = this.steps.find((s) => s.id === intent.id);
@@ -583,7 +598,7 @@ export class Engine {
     const log = (l: string) => this.log(step.id, l);
     for (const c of step.commands?.(this.choices, this.sys, this.role) ?? []) log(`[simulated] $ ${c}`);
     if (step.newPasswordFor) {
-      const pw = await this.askNewPassword(step.newPasswordFor);
+      const pw = await this.askNewPassword(step.newPasswordFor(this.choices));
       if (pw === null) throw new Error('Cancelled at the password prompt');
     }
     if (step.password && !this.unlockedAs) {

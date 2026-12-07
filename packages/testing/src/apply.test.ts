@@ -200,6 +200,21 @@ describe('agent account', () => {
     }
   });
 
+  test('a chosen name: the account, its full name and remote access use it', async () => {
+    const sys = new RecordingSystem(noAgent);
+    const asked: string[] = [];
+    await apply('account.agent', sys, { preset: 'gui-host', runner: null, agent: 'create', agentName: 'bot-1' }, {
+      askNewPassword: async (a) => (asked.push(`new ${a}`), NEW),
+      askPassword: async (r) => (asked.push(`admin ${r}`), ADMIN),
+    });
+    expect(asked).toEqual(['new bot-1', 'admin create the "bot-1" account']);
+    expect(sys.calls).toContain(`${PATHS.dscl} . -read /Users/bot-1 UniqueID`);
+    const admin = sys.calls.find((c) => c.startsWith('(admin)'))!;
+    expect(admin).toContain(`${PATHS.sysadminctl} -addUser bot-1 -fullName Bot-1 -password`);
+    expect(admin).toContain(`${PATHS.dseditgroup} -o edit -a bot-1 -t user com.apple.access_ssh`);
+    expect(admin).not.toMatch(/-a agent\b|-addUser agent\b/);
+  });
+
   test('an existing admin "agent" is reported, not recreated', async () => {
     const sys = new RecordingSystem((cmd) =>
       cmd === PATHS.dscl ? { code: 0, stdout: 'UniqueID: 502\n', stderr: '' } : cmd === PATHS.dseditgroup ? { code: 0, stdout: 'yes agent is a member of admin\n', stderr: '' } : undefined,

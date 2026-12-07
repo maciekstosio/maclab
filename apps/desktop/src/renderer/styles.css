@@ -789,3 +789,30 @@ pre {
   content: '!';
   color: var(--warn);
 }
+
+.agent-name {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 220px);
+  justify-content: start;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 4px 0 14px;
+}
+.agent-name input {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.agent-name input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+.agent-name > span:last-child {
+  grid-column: 2 / -1;
+  font-size: 12px;
+}
+.agent-name-error {
+  color: var(--bad);
+}

@@ -9,7 +9,7 @@ export { doctorSteps, parseWho, describeSessions, parseDf, MIN_FREE_BYTES } from
 export { updateSteps, parseBrewOutdated, parseMiseOutdated } from './steps/updates';
 export { guidedSteps } from './steps/guided';
 export { runnerSteps, accountSteps } from './steps/runner';
-export { PATHS, AGENT_ACCOUNT, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
+export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOnlyCommand, parseLatestMacYml, quote } from './util';
 export { tailscaleStatus } from './steps/guided';
 export { launchAgentPlist } from './steps/runner';
 
@@ -56,9 +56,9 @@ export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
 /** The two choices on the agent screen, shared by both UIs. */
 export const AGENT_CHOICES: Record<import('./types').AgentChoice, { title: string; summary: string; info: string }> = {
   create: {
-    title: 'Create an "agent" account (recommended)',
+    title: 'Create an agent account (recommended)',
     summary: 'AI tools run in a standard account; this admin account stays for management.',
-    info: 'maclab creates a standard (non-admin) account named "agent". You then log in as agent, on this Mac or over Screen Sharing, and open maclab there to install the runner, sign in to Claude and Codex, and pair your phone. Agents can install what they need with mise, but cannot change the system or run sudo.',
+    info: 'maclab creates a standard (non-admin) account, named "agent" unless you pick another name. You then log in as it, on this Mac or over Screen Sharing, and open maclab there to install the runner, sign in to Claude and Codex, and pair your phone. Agents can install what they need with mise, but cannot change the system or run sudo.',
   },
   self: {
     title: 'Use this account',

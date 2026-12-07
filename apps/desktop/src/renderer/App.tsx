@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import {
-  AGENT_ACCOUNT,
   AGENT_CHOICES,
+  accountNameError,
+  agentName,
   CONNECT_GUIDE,
   DOCTOR_GROUPS,
   PRESETS,
@@ -172,6 +173,7 @@ function Screen({ v }: { v: ViewState }) {
           onChoose={(id) => send({ type: 'chooseAgent', agent: id })}
           disabled={v.busy}
         />
+        {v.choices.agent === 'create' && <AgentName v={v} />}
         {v.choices.agent === 'create' && <Steps v={v} />}
         {v.choices.agent === 'self' && <p className="muted">Next: the runner, logins and pairing, all in this account.</p>}
       </>
@@ -184,7 +186,7 @@ function Screen({ v }: { v: ViewState }) {
           ✓
         </div>
         <p>
-          <strong>This Mac's part is done.</strong> Now log in as <strong>{AGENT_ACCOUNT}</strong>, on this Mac or over Screen Sharing, and open
+          <strong>This Mac's part is done.</strong> Now log in as <strong>{agentName(v.choices)}</strong>, on this Mac or over Screen Sharing, and open
           maclab there to finish: the runner, Claude and Codex logins, and how to connect your phone.
         </p>
         <p className="muted">This account stays for managing the Mac. Finish, and maclab opens on the Doctor here from now on.</p>
@@ -319,6 +321,36 @@ function Steps({ v }: { v: ViewState }) {
 }
 
 const dashboard = (v: ViewState) => v.dashboard.includes(v.screen);
+
+/** The agent account's name ("agent" unless changed): used once you press Return or leave the field. */
+function AgentName({ v }: { v: ViewState }) {
+  const current = agentName(v.choices);
+  const [name, setName] = useState(current);
+  useEffect(() => setName(current), [current]);
+  const trimmed = name.trim();
+  const error = trimmed === current ? null : accountNameError(trimmed, v.user);
+  const commit = () => {
+    if (trimmed !== current && !error) send({ type: 'nameAgent', name: trimmed });
+  };
+  return (
+    <label className="agent-name">
+      <span>Account name</span>
+      <input
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value.toLowerCase())}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+        disabled={v.busy}
+        spellCheck={false}
+        autoCapitalize="off"
+        aria-invalid={!!error}
+        data-testid="agent-name"
+      />
+      <span className={error ? 'agent-name-error' : 'muted'}>{error ?? 'Its short name; you log in with it. "agent" unless you change it.'}</span>
+    </label>
+  );
+}
 
 function StepRow({ s, dashboard, open, cmds, busy, onToggle }: { s: StepView; dashboard: boolean; open: boolean; cmds: boolean; busy: boolean; onToggle(): void }) {
   const st = s.status;

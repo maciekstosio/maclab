@@ -261,10 +261,36 @@ describe('agent account (admin)', () => {
     expect(step('preset.autologin').choice!.value).toBe('me');
   });
 
+  test('the agent account is named "agent" unless you pick another name', async () => {
+    const { engine, view, step } = await setup('fresh', { state: { version: 2, screen: 'agent', choices: { preset: 'gui-host', runner: null, agent: 'create' } } });
+    expect(step('account.agent').goal).toBe('Standard account "agent" exists');
+    for (const bad of ['Bad Name', '1bot', 'root', '']) {
+      await engine.dispatch({ type: 'nameAgent', name: bad });
+      expect(view().choices.agentName).toBeNull();
+      expect(view().message).toBeTruthy();
+    }
+    await engine.dispatch({ type: 'nameAgent', name: 'bot' });
+    expect(view().choices.agentName).toBe('bot');
+    expect(view().message).toBeNull();
+    expect(step('account.agent').goal).toBe('Standard account "bot" exists');
+    expect(step('account.agent').commands[0]).toContain('-addUser bot -fullName Bot');
+    expect(step('preset.autologin').choice!.options[0]).toEqual({ id: 'agent', label: 'bot' });
+    expect(step('preset.autologin').goal).toBe('Logs in automatically as bot');
+    // Back to the default: stored as no choice.
+    await engine.dispatch({ type: 'nameAgent', name: 'agent' });
+    expect(view().choices.agentName).toBeNull();
+  });
+
+  test('only an admin names the agent account', async () => {
+    const { engine, view } = await setup('fresh', { role: 'standard', state: { version: 2, screen: 'runner', choices: { preset: 'gui-host', runner: null, agent: 'create' } } });
+    await engine.dispatch({ type: 'nameAgent', name: 'bot' });
+    expect(view().choices.agentName).toBeNull();
+  });
+
   test('old (version 1) progress files still load, with no agent choice', async () => {
     const { view } = await setup('done', { state: { screen: 'runner', choices: { preset: 'secure', runner: 'orca' } } });
     expect(view().screen).toBe('runner');
-    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null, loginAs: null });
+    expect(view().choices).toEqual({ preset: 'secure', runner: 'orca', agent: null, loginAs: null, agentName: null });
   });
 });
 

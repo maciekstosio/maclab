@@ -46,4 +46,10 @@ test('--choose makes choices at start, in wizard order; bad ones are refused', (
   ]);
   expect(() => parseCli(['--choose', 'agent=maybe'])).toThrow('--choose agent=maybe');
   expect(parseCli([]).choices).toEqual({});
+  // The agent account's name: any valid short name.
+  expect(choiceIntents(parseCli(['--choose', 'agent=create,agentName=bot']).choices)).toEqual([
+    { type: 'chooseAgent', agent: 'create' },
+    { type: 'nameAgent', name: 'bot' },
+  ]);
+  expect(() => parseCli(['--choose', 'agentName=Bad Name'])).toThrow('--choose agentName=Bad Name');
 });

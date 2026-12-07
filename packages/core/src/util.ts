@@ -35,8 +35,24 @@ export const PATHS = {
   softwareUpdatePrefs: '/Library/Preferences/com.apple.SoftwareUpdate',
 } as const;
 
-/** The standard account maclab creates for the AI tools. */
+/** The standard account maclab creates for the AI tools, unless you name it differently. */
 export const AGENT_ACCOUNT = 'agent';
+
+/** A macOS short name maclab accepts for the agent: lowercase, starts with a letter, up to 32 characters. */
+const ACCOUNT_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
+const RESERVED_NAMES = ['root', 'admin', 'administrator', 'daemon', 'nobody', 'guest', 'wheel', 'staff', 'everyone', 'shared'];
+
+/** The agent account's name for these choices. */
+export const agentName = (c: { agentName?: string | null }): string => c.agentName || AGENT_ACCOUNT;
+
+/** Why `name` can't be the agent account's name (null: it can). `me` is the account running maclab. */
+export function accountNameError(name: string, me: string): string | null {
+  if (!name) return 'Enter a name';
+  if (!ACCOUNT_NAME.test(name)) return 'Use lowercase letters, digits, ".", "_" or "-", starting with a letter (up to 32)';
+  if (RESERVED_NAMES.includes(name)) return `"${name}" is reserved by macOS`;
+  if (name === me) return "That's your own account: pick a name for a new one";
+  return null;
+}
 
 export const claudePath = (home: string) => `${home}/.local/bin/claude`;
 
@@ -154,12 +170,15 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
     case PATHS.pgrep:
       return args.length === 2 && args[0] === '-x' && /^[\w .()-]+$/.test(args[1]!);
     case PATHS.dscl:
-      return a === `. -read /Users/${AGENT_ACCOUNT} UniqueID`;
+      return args.length === 4 && args[0] === '.' && args[1] === '-read' && ACCOUNT_NAME.test(args[2]!.replace(/^\/Users\//, '')) && args[2]!.startsWith('/Users/') && args[3] === 'UniqueID';
     case PATHS.dseditgroup:
       return (
-        a === `-o checkmember -m ${AGENT_ACCOUNT} admin` ||
-        a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_ssh` ||
-        a === `-o checkmember -m ${AGENT_ACCOUNT} com.apple.access_screensharing`
+        args.length === 5 &&
+        args[0] === '-o' &&
+        args[1] === 'checkmember' &&
+        args[2] === '-m' &&
+        ACCOUNT_NAME.test(args[3]!) &&
+        ['admin', 'com.apple.access_ssh', 'com.apple.access_screensharing'].includes(args[4]!)
       );
     case PATHS.open:
       return args.length === 2 && args[0] === '-a' && /^[\w .-]+$/.test(args[1]!);

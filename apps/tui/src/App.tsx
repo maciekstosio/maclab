@@ -1,7 +1,8 @@
 import { Box, Text, useApp, useInput } from 'ink';
 import { useEffect, useState } from 'react';
 import {
-  AGENT_ACCOUNT,
+  accountNameError,
+  agentName,
   AGENT_CHOICES,
   CONNECT_GUIDE,
   DOCTOR_GROUPS,
@@ -152,6 +153,8 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
   const [field, setField] = useState(0);
   const [panel, setPanel] = useState(initialPanel);
   const [psel, setPsel] = useState(0);
+  /** The agent account's name being typed (e on the agent screen); null: not editing. */
+  const [nameEdit, setNameEdit] = useState<string | null>(null);
   const anyRunning = v.steps.some((s) => s.status.kind === 'running' || s.status.kind === 'checking');
   const spin = useSpinner(anyRunning && interactive);
   const selected = v.steps[Math.min(sel, v.steps.length - 1)];
@@ -202,6 +205,22 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           setConfirm('');
         } else if (key.backspace || key.delete) setters[editing]((p) => p.slice(0, -1));
         else if (input && !key.ctrl && !key.meta) setters[editing]((p) => p + input);
+        return;
+      }
+      if (nameEdit !== null) {
+        if (key.return) {
+          const name = nameEdit.trim();
+          if (!accountNameError(name, v.user)) {
+            dispatch({ type: 'nameAgent', name });
+            setNameEdit(null);
+          }
+        } else if (key.escape) setNameEdit(null);
+        else if (key.backspace || key.delete) setNameEdit((n) => (n ?? '').slice(0, -1));
+        else if (input && !key.ctrl && !key.meta) setNameEdit((n) => (n ?? '') + input.toLowerCase());
+        return;
+      }
+      if (input === 'e' && v.screen === 'agent' && v.role === 'admin' && v.choices.agent === 'create' && !v.busy) {
+        setNameEdit(agentName(v.choices));
         return;
       }
       if (input === 'q' || (key.ctrl && input === 'c')) {
@@ -327,6 +346,26 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           <Text>{agentOpts[choice % agentOpts.length]!.info}</Text>
         </Box>
       )}
+      {v.screen === 'agent' && v.role === 'admin' && v.choices.agent === 'create' && (
+        <Box flexDirection="column">
+          {nameEdit === null ? (
+            <Text>
+              Account name: <Text bold>{agentName(v.choices)}</Text>
+              <Text dimColor>  (e: change)</Text>
+            </Text>
+          ) : (
+            <>
+              <Text>
+                Account name: <Text inverse>{nameEdit || ' '}</Text>
+                <Text dimColor>  enter: use · esc: cancel</Text>
+              </Text>
+              {accountNameError(nameEdit.trim(), v.user) && nameEdit.trim() !== agentName(v.choices) ? (
+                <Text color="red">{accountNameError(nameEdit.trim(), v.user)}</Text>
+              ) : null}
+            </>
+          )}
+        </Box>
+      )}
       {managedHere && stepsVisible && (
         <Text color="yellow">🔒 Greyed items change the whole Mac, so an administrator manages them. u: unlock</Text>
       )}
@@ -403,7 +442,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           <Box marginTop={1} flexDirection="column">
             <Text color="green">✔ This Mac's part is done.</Text>
             <Text>
-              Now log in as <Text bold>{AGENT_ACCOUNT}</Text> (on this Mac or over Screen Sharing) and open maclab there to finish: the runner,
+              Now log in as <Text bold>{agentName(v.choices)}</Text> (on this Mac or over Screen Sharing) and open maclab there to finish: the runner,
               Claude and Codex logins, and how to connect your phone.
             </Text>
             <Text dimColor>Press n to finish (this account's maclab then opens on the Doctor), q to quit.</Text>
@@ -453,6 +492,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
           {[
             stepsVisible && v.steps.length ? '↑↓ select · enter: action' : null,
             choiceScreen ? '1-2 choose' : null,
+            v.screen === 'agent' && v.role === 'admin' && v.choices.agent === 'create' ? 'e: name' : null,
             managedHere ? 'u: unlock' : null,
             v.managedScreens.length ? 'm: machine screens' : null,
             hasAuto ? `a: ${applyLabel}` : null,
