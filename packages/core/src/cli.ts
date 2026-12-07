@@ -3,7 +3,7 @@ import { DASHBOARD, FLOW, OVERRIDES, ROLES, type Choices, type Intent, type Mode
 import { RUNNERS } from './steps/runner';
 import { accountNameError } from './util';
 
-const CHOICE_VALUES: { [K in Exclude<keyof Choices, 'agentName'>]-?: string[] } = {
+const CHOICE_VALUES: { [K in Exclude<keyof Choices, 'agentName' | 'packagesOff'>]-?: string[] } = {
   preset: ['gui-host', 'secure'],
   runner: Object.keys(RUNNERS),
   agent: ['create', 'self'],
