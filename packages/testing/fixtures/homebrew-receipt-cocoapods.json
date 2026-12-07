@@ -1,0 +1,9 @@
+{
+  "cmd": "(file) /opt/homebrew/opt/cocoapods/INSTALL_RECEIPT.json",
+  "code": 0,
+  "stdout": "{\n  \"homebrew_version\": \"7.0.10-16-g41f40de\",\n  \"installed_on_request\": true,\n  \"poured_from_bottle\": true,\n  \"source\": {\n    \"spec\": \"stable\",\n    \"versions\": {\n      \"stable\": \"1.17.0\",\n      \"head\": null,\n      \"version_scheme\": 0,\n      \"compatibility_version\": null\n    },\n    \"path\": \"/Users/admin/Library/Caches/Homebrew/api/internal/packages.arm64_golden_gate.jws.json\",\n    \"tap_git_head\": null,\n    \"tap\": \"homebrew/core\"\n  }\n}",
+  "stderr": "",
+  "source": "real",
+  "macos": "27.2.1",
+  "note": "A file, not a command: the keg's install receipt, trimmed to the fields kept. Home folder renamed."
+}

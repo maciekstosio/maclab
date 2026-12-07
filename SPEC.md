@@ -488,7 +488,9 @@ Layers, cheapest first (`bun test packages`):
 - **M2 — Dashboard (in progress):** Doctor, Updates, menu bar icon, GUI + TUI
   (§11.2) — engine, both UIs and tests done. Remaining: start at login (needs
   packaging, issue #1), real-Mac check of the update rows, Xcode (M3).
-- **M3 — Packages:** built-in groups Mobile / Web / Backend / AI.
+- **M3 — Packages (in progress):** built-in groups Mobile / Web / Backend / AI.
+  Packages screen with Homebrew and mise items done; Xcode, iOS Simulator and
+  the Android SDK remain (§11.2).
 - **M4 — Settings per account.**
 
 ## 10. Open questions
@@ -562,6 +564,36 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
   watch Downloads for `.xip` files. **Not** from the Mac App Store (`mas`): no
   version choice, needs a manual App Store sign-in. Simulators:
   `xcodebuild -downloadPlatform iOS` (no Apple ID), once Xcode is installed.
+- **Android** (M3, decided 2026-12-07): command-line tools only, no Android
+  Studio. `android-commandlinetools` cask, then `sdkmanager` (licenses
+  accepted) installs platform-tools (adb), the latest platform, build-tools,
+  NDK + CMake (React Native's native builds), the emulator and an arm64 system
+  image into `~/Library/Android/sdk` per user, and creates one AVD. Enough to
+  build React Native apps, run them on a USB or Wi-Fi (`adb pair`) device, and on
+  the emulator (in the desktop session; `-no-window` over SSH). `ANDROID_HOME`
+  and PATH go in the user's shell profile.
+
+Implemented (M3, first part):
+- Dashboard screen `packages` (`DASHBOARD = ['doctor', 'packages', 'updates']`),
+  steps `pkg.<id>` from `PACKAGES` in `steps/packages.ts`, each with `group`
+  (Mobile, Web, Backend, AI) and `poll: false`. Items:
+  - Mobile: CocoaPods, Watchman, fastlane (brew); Java (mise `java@zulu-17`; any
+    mise JDK counts).
+  - Web: Node LTS, pnpm, Bun (mise); Docker = colima + docker + docker-compose (brew).
+  - Backend: Python, uv, Rust (`rust@stable`, mise); PostgreSQL 17, Redis (brew,
+    installed but not started).
+  - AI: Gemini CLI (brew), Ollama (cask `ollama-app`).
+- Ticks: every item starts ticked; unticked ids are kept per user in
+  `choices.packagesOff` (intent `togglePackage`). **Install selected** = Apply
+  all over the ticked, missing, not-managed rows; each row also has **Install**.
+- Checks: Homebrew items read `/opt/homebrew/opt/<formula>/INSTALL_RECEIPT.json`
+  (no brew call; every formula of the item must be there); casks look for the
+  app and read its `CFBundleShortVersionString`; mise items run `mise ls
+  --installed --json <tool>` (active version, else newest).
+- Installs: mise `use -g <tool>@<version>` as the user; Homebrew as on
+  Essentials (admin directly, a standard user after Unlock as Homebrew's owner).
+- TUI: `k` Packages, space ticks / unticks.
+- Still to do in M3: Xcode (xcodes + Apple ID dialog), iOS Simulator, Android SDK.
 - **Settings**: per user, with admin-level ones greyed out for standard users.
 - **Menu bar**: an app icon for both users that opens maclab (a minimal Open / Quit menu).
 

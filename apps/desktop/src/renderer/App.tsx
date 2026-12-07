@@ -309,9 +309,7 @@ function Steps({ v }: { v: ViewState }) {
       <ul>
         {v.steps.map((s, i) => (
           <Fragment key={s.id}>
-            {v.screen === 'doctor' && (i === 0 || DOCTOR_GROUPS[s.screen] !== DOCTOR_GROUPS[v.steps[i - 1]!.screen]) && (
-              <li className="step-group">{DOCTOR_GROUPS[s.screen]}</li>
-            )}
+            {groupOf(v, s) && (i === 0 || groupOf(v, s) !== groupOf(v, v.steps[i - 1]!)) && <li className="step-group">{groupOf(v, s)}</li>}
             <StepRow s={s} dashboard={dashboard(v)} open={open === s.id} cmds={cmds} busy={v.busy} onToggle={() => setOpen(open === s.id ? null : s.id)} />
           </Fragment>
         ))}
@@ -321,6 +319,12 @@ function Steps({ v }: { v: ViewState }) {
 }
 
 const dashboard = (v: ViewState) => v.dashboard.includes(v.screen);
+
+/** The heading a row is listed under: the Doctor groups by where a step comes from, Packages by kind of work. */
+const groupOf = (v: ViewState, s: StepView): string | null => (v.screen === 'doctor' ? (DOCTOR_GROUPS[s.screen] ?? null) : s.group);
+
+/** Packages still to install: ticked, not installed, not managed by admin. */
+const toInstall = (v: ViewState) => v.steps.filter((s) => s.selected && s.status.kind !== 'done' && !s.managed);
 
 /** The agent account's name ("agent" unless changed): used once you press Return or leave the field. */
 function AgentName({ v }: { v: ViewState }) {
@@ -359,7 +363,19 @@ function StepRow({ s, dashboard, open, cmds, busy, onToggle }: { s: StepView; da
   return (
     <li className={`step ${na ? 'unavailable' : st.kind}${s.managed ? ' managed' : ''}${dashboard ? ' dash' : ''}`} data-testid={`step-${s.id}`}>
       <div className="step-row">
-        <StatusIcon s={st} />
+        {s.selected !== null && !done ? (
+          <input
+            type="checkbox"
+            className="step-check"
+            checked={s.selected}
+            disabled={busy || st.kind === 'running' || st.kind === 'queued'}
+            onChange={() => send({ type: 'togglePackage', id: s.id })}
+            aria-label={`Install ${s.title}`}
+            data-testid={`select-${s.id}`}
+          />
+        ) : (
+          <StatusIcon s={st} />
+        )}
         <button type="button" className="step-title" onClick={onToggle} aria-expanded={open}>
           <span className="step-name">
             <strong>{s.title}</strong>
@@ -445,11 +461,11 @@ function StepAction({ s, busy, dashboard }: { s: StepView; busy: boolean; dashbo
         {s.actionLabel ?? 'Run'}
       </button>
     );
-  // Dashboard: anything maclab sets up itself can be fixed from its row.
+  // Dashboard: anything maclab sets up itself can be fixed (a package: installed) from its row.
   if (dashboard && s.mode === 'auto' && st === 'missing')
     return (
       <button type="button" onClick={() => send({ type: 'runStep', id: s.id })} disabled={busy} data-testid={`fix-${s.id}`}>
-        Fix
+        {s.selected !== null ? 'Install' : 'Fix'}
       </button>
     );
   return null;
@@ -492,12 +508,15 @@ function pillKind(s: StepView, dashboard: boolean): string {
   if (st.kind === 'done') return st.unavailable ? 'muted' : 'ok';
   if (st.kind === 'failed') return 'bad';
   if (st.kind === 'running' || st.kind === 'queued' || st.kind === 'checking') return 'busy';
-  return dashboard ? 'warn' : 'todo';
+  if (s.selected === false) return 'muted';
+  return dashboard && s.selected === null ? 'warn' : 'todo';
 }
 
 function pillText(s: StepView, dashboard: boolean): string {
   const st = s.status;
   if (s.managed && st.kind !== 'done') return 'Managed by admin';
+  if (s.selected !== null && st.kind === 'done') return 'Installed';
+  if (s.selected !== null && st.kind === 'missing') return s.selected ? 'To install' : 'Not selected';
   if (dashboard && st.kind === 'done') return st.unavailable ? 'Not available' : s.screen === 'updates' ? 'Up to date' : 'OK';
   if (dashboard && st.kind === 'missing') return s.screen === 'updates' ? 'Update available' : 'Needs attention';
   if (st.kind === 'done') return st.unavailable ? 'Not available' : 'Done';
@@ -511,6 +530,12 @@ function pillText(s: StepView, dashboard: boolean): string {
 /** Doctor: "All good" / "2 need attention · 1 managed by admin". Updates: "Everything up to date" / "2 have updates". */
 function dashboardSummary(v: ViewState): string {
   if (v.steps.some((s) => s.status.kind === 'checking' || s.status.kind === 'unknown')) return 'Checking…';
+  if (v.screen === 'packages') {
+    const installed = v.steps.filter((s) => s.status.kind === 'done').length;
+    const todo = toInstall(v).length;
+    const managed = v.steps.filter((s) => s.managed && s.selected && s.status.kind !== 'done').length;
+    return [`${installed} installed`, todo ? `${todo} to install` : null, managed ? `${managed} managed by admin` : null].filter(Boolean).join(' · ');
+  }
   const open = v.steps.filter((s) => s.status.kind === 'missing' || s.status.kind === 'failed');
   const managed = open.filter((s) => s.managed).length;
   const mine = open.length - managed;
@@ -566,7 +591,12 @@ function Footer({ v }: { v: ViewState }) {
   const idx = v.flow.indexOf(v.screen);
   if (dashboard(v)) {
     // Doctor: Fix all (what maclab can fix itself). Updates: each row has its own button, nothing runs in bulk.
-    const fixable = v.screen === 'doctor' ? v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed).length : 0;
+    const fixable =
+      v.screen === 'doctor'
+        ? v.steps.filter((s) => s.mode === 'auto' && s.status.kind !== 'done' && !s.managed).length
+        : v.screen === 'packages'
+          ? toInstall(v).length
+          : 0;
     if (!fixable && !v.message) return null;
     return (
       <footer className="footer">
@@ -574,7 +604,7 @@ function Footer({ v }: { v: ViewState }) {
         <span className="spacer" />
         {fixable > 0 && (
           <button type="button" className="primary" onClick={() => send({ type: 'applyAll' })} disabled={v.busy} data-testid="fix-all">
-            {v.busy ? 'Working…' : `Fix all (${fixable})`}
+            {v.busy ? 'Working…' : v.screen === 'packages' ? `Install selected (${fixable})` : `Fix all (${fixable})`}
           </button>
         )}
       </footer>

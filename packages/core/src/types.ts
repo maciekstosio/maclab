@@ -71,13 +71,14 @@ export type ScreenId =
   | 'connect'
   | 'ready'
   | 'doctor'
+  | 'packages'
   | 'updates';
 
 /** Every wizard screen, in order. Each role/choice walks a part of it (see flowFor). */
 export const FLOW: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote', 'agent', 'runner', 'accounts', 'connect', 'ready'];
 
 /** After setup: not part of the wizard, reachable any time; maclab opens on the first once setup is done. */
-export const DASHBOARD: ScreenId[] = ['doctor', 'updates'];
+export const DASHBOARD: ScreenId[] = ['doctor', 'packages', 'updates'];
 
 /** Machine-wide screens: admin's part of the setup. */
 export const MACHINE_SCREENS: ScreenId[] = ['preset', 'essentials', 'tailscale', 'remote'];
@@ -133,6 +134,8 @@ export interface Choices {
   loginAs?: LoginAs | null;
   /** The agent account's name. null: "agent". */
   agentName?: string | null;
+  /** Packages unticked on the Packages screen (step ids); everything else is ticked. */
+  packagesOff?: string[] | null;
 }
 
 export interface StepContext {
@@ -170,6 +173,8 @@ export type StepMode = 'auto' | 'guided' | 'action' | 'info';
 export interface StepDef {
   id: string;
   screen: ScreenId;
+  /** A heading the step is listed under (Packages: Mobile, Web…). */
+  group?: string;
   /** Also shown on these screens (the Doctor lists setup steps that should still hold); may depend on the choices. */
   alsoOn?: ScreenId[] | ((choices: Choices) => ScreenId[]);
   title: string;
@@ -229,6 +234,10 @@ export interface StepView {
   guide?: Guide;
   actionLabel?: string;
   choice: StepChoice | null;
+  /** Its heading (Packages: Mobile, Web…), if any. */
+  group: string | null;
+  /** Packages: ticked to install. null: not a package. */
+  selected: boolean | null;
 }
 
 /**
@@ -293,6 +302,8 @@ export type Intent =
   | { type: 'chooseAgent'; agent: AgentChoice }
   /** Names the agent account (see accountNameError). */
   | { type: 'nameAgent'; name: string }
+  /** Ticks or unticks a package on the Packages screen. */
+  | { type: 'togglePackage'; id: string }
   | { type: 'unlock' }
   /** Picks an option of a step's `choice`. */
   | { type: 'choose'; id: string; value: string }

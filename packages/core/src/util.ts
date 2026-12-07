@@ -135,7 +135,7 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
       return (
         a === '-currentHost read com.apple.screensaver idleTime' ||
         a === 'read /Library/Preferences/com.apple.loginwindow autoLoginUser' ||
-        a === 'read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString' ||
+        (args.length === 3 && args[0] === 'read' && args[2] === 'CFBundleShortVersionString' && /^\/Applications\/[\w .()-]+\.app\/Contents\/Info$/.test(args[1]!)) ||
         a === `read ${PATHS.softwareUpdatePrefs} AutomaticallyInstallMacOSUpdates` ||
         bundleExecutable
       );
@@ -147,7 +147,7 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
     case PATHS.brew:
       return a === '--version' || a === 'outdated --json=v2';
     case PATHS.mise:
-      return a === '--version' || a === 'outdated --json';
+      return a === '--version' || a === 'outdated --json' || (args.length === 4 && a.startsWith('ls --installed --json ') && /^[a-z][\w-]*$/.test(args[3]!));
     case PATHS.gh:
       return a === version.join(' ');
     case PATHS.codex:
