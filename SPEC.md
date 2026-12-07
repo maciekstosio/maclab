@@ -169,6 +169,15 @@ Two cards: **Create an `agent` account (recommended)** — "AI tools run in a
 standard account; this admin account stays for management" — and **Use this
 account** (single-user, as before). Stored as `choices.agent: 'create' | 'self'`.
 
+**Its name** is `agent` unless the admin types another under the cards
+(`choices.agentName`, null = `agent`; intent `nameAgent`; GUI field, TUI `e`,
+`--choose agentName=<name>`). Accepted: a macOS short name — lowercase letters,
+digits, `.` `_` `-`, starting with a letter, up to 32; not a reserved name
+(root, admin, daemon, nobody, guest…) and not your own account. The full name
+is the short name capitalised. Naming an account that already exists as a
+standard user makes maclab use it (the check passes; nothing is created).
+Below, `agent` stands for the chosen name.
+
 | | |
 |---|---|
 | Step | `account.agent` (auto, admin) — only with `create` |
@@ -342,7 +351,7 @@ launched from Finder has no shell PATH.
 
 ### 4.3 Persistence & logs
 
-- `~/.config/maclab/state.json` — `{version: 3, screen, choices: {preset, runner, agent, loginAs?}, setupDone}`;
+- `~/.config/maclab/state.json` — `{version: 3, screen, choices: {preset, runner, agent, loginAs?, agentName?}, setupDone}`;
   after setup opens on the Doctor, before it resumes on `screen` if that is in
   the user's wizard. Versions 1–2 still load (agent not chosen, setup not done).
   Hybrid and test modes use `hybrid-state.json` / `test-state.json` (test mode
@@ -373,7 +382,8 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 - **Hybrid isolation:** `ReadOnlySystem` runs only commands on an exact
   allowlist (`isReadOnlyCommand` in `util.ts`: `pmset -g`, `--version`,
   `status`, `defaults read`, `nc -z` on localhost, `id -Gn`, `dscl . -read
-  /Users/agent UniqueID`, `dseditgroup -o checkmember -m agent admin`,
+  /Users/<name> UniqueID`, `dseditgroup -o checkmember -m <name> admin|access groups`
+  for a valid account name,
   `stat -f %Su /dev/console`, `who`, `df -k /`, `pgrep -x <name>`,
   `brew outdated --json=v2`, `mise outdated --json`, `open -a <app>`…), refuses
   admin, downloads and writes (except its own state file), and records refusals.
@@ -461,6 +471,8 @@ Layers, cheapest first (`bun test packages`):
   Each user runs their own maclab; admin-level items are greyed out for
   standard users, with Unlock (admin password). Agents get runtimes and tools
   through mise (no sudo); Homebrew stays admin-only. See §11.
+- **The agent account's name is editable**, `agent` by default (2026-12-07). See §3.4a.
+- **Xcode via xcodes, signed in through maclab's own dialog** (2026-12-07). See §11.2 Packages.
 
 ## 9. Milestones
 
@@ -537,7 +549,19 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
   via mise, colima), **Backend** (databases, colima…), **AI** (CLIs and local
   model tools). Each item shows installed + version, or **Install**. maclab
   never uninstalls; removing something by hand just updates its status.
-  Machine-wide items show "installed by admin" on agent's view.
+  Machine-wide items show "installed by admin" on agent's view. Groups
+  approved 2026-12-07; **every item starts checked**.
+- **Xcode** (M3, decided 2026-12-07): installed with `xcodes`. Downloading needs
+  an Apple ID, so maclab asks in its own dialog, like Unlock: "Sign in to Apple
+  Developer" (Apple ID + password), then a two-factor code prompt when xcodes
+  asks. Same prompts in the TUI (works over SSH). Credentials go to xcodes on
+  stdin / its pty, never on a command line; xcodes keeps the session in the
+  Keychain, maclab stores nothing. The step can be **skipped** (install Xcode
+  however you like); its check then just looks for any installed Xcode
+  (`/Applications/Xcode*.app`) and passes once one is there. maclab does not
+  watch Downloads for `.xip` files. **Not** from the Mac App Store (`mas`): no
+  version choice, needs a manual App Store sign-in. Simulators:
+  `xcodebuild -downloadPlatform iOS` (no Apple ID), once Xcode is installed.
 - **Settings**: per user, with admin-level ones greyed out for standard users.
 - **Menu bar**: an app icon for both users that opens maclab (a minimal Open / Quit menu).
 

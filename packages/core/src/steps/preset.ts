@@ -1,5 +1,5 @@
 import type { Choices, LoginAs, StepDef } from '../types';
-import { AGENT_ACCOUNT, PATHS, probe } from '../util';
+import { PATHS, agentName, probe } from '../util';
 
 /** Who should log in automatically: the chosen account; by default agent once it's created, else you. */
 export function loginAs(c: Choices): LoginAs {
@@ -134,8 +134,8 @@ export const presetSteps: StepDef[] = [
     // On the agent screen too, when creating one: that's where you pick who logs in.
     alsoOn: (c) => (c.agent === 'create' ? ['agent', 'doctor'] : ['doctor']),
     title: 'Automatic login',
-    goal: (c) => (loginAs(c) === 'agent' ? `Logs in automatically as ${AGENT_ACCOUNT}` : 'Logs you in automatically'),
-    why: 'Logs an account in at boot so its desktop session (Xcode, Simulator, the runner) is always there. Pick the account that runs the runner and the AI tools: agent, if you created it.',
+    goal: (c) => (loginAs(c) === 'agent' ? `Logs in automatically as ${agentName(c)}` : 'Logs you in automatically'),
+    why: 'Logs an account in at boot so its desktop session (Xcode, Simulator, the runner) is always there. Pick the account that runs the runner and the AI tools: the agent account, if you created one.',
     mode: 'guided',
     appliesTo: (c) => !isSecure(c),
     dependsOn: ['preset.filevault'],
@@ -155,7 +155,7 @@ export const presetSteps: StepDef[] = [
         ? {
             label: 'After a restart, log in as',
             options: [
-              { id: 'agent', label: AGENT_ACCOUNT },
+              { id: 'agent', label: agentName(c) },
               { id: 'me', label: `${sys.user} (you)` },
             ],
             value: loginAs(c),
@@ -167,7 +167,7 @@ export const presetSteps: StepDef[] = [
       const who = r.code === 0 ? r.stdout.trim() : '';
       if (!who) return { ok: false, detail: 'Automatic login is off' };
       // A standard user doesn't know the admin's choice: any account logging in counts.
-      const want = ctx.role === 'standard' ? who : loginAs(ctx.choices) === 'agent' ? AGENT_ACCOUNT : ctx.sys.user;
+      const want = ctx.role === 'standard' ? who : loginAs(ctx.choices) === 'agent' ? agentName(ctx.choices) : ctx.sys.user;
       return { ok: who === want, detail: `Logs in automatically as ${who}` };
     },
   },

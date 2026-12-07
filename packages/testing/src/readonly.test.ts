@@ -41,6 +41,9 @@ test('the allowlist has the role and agent account queries', () => {
   expect(isReadOnlyCommand(PATHS.id, ['-Gn'], '/Users/admin')).toBe(true);
   expect(isReadOnlyCommand(PATHS.dscl, ['.', '-read', '/Users/agent', 'UniqueID'], '/Users/admin')).toBe(true);
   expect(isReadOnlyCommand(PATHS.dseditgroup, ['-o', 'checkmember', '-m', 'agent', 'admin'], '/Users/admin')).toBe(true);
+  // An agent account with another name.
+  expect(isReadOnlyCommand(PATHS.dscl, ['.', '-read', '/Users/bot-1', 'UniqueID'], '/Users/admin')).toBe(true);
+  expect(isReadOnlyCommand(PATHS.dseditgroup, ['-o', 'checkmember', '-m', 'bot-1', 'com.apple.access_ssh'], '/Users/admin')).toBe(true);
 });
 
 describe('the allowlist rejects changes', () => {
@@ -57,7 +60,10 @@ describe('the allowlist rejects changes', () => {
     ['/bin/bash', ['-c', 'echo hi']],
     ['/usr/bin/open', ['-a', 'Tailscale; rm -rf ~']],
     [PATHS.dscl, ['.', '-create', '/Users/agent']],
-    [PATHS.dscl, ['.', '-read', '/Users/someone', 'UniqueID']],
+    [PATHS.dscl, ['.', '-read', '/Users/someone', 'AuthenticationAuthority']],
+    [PATHS.dscl, ['.', '-read', '/Users/../Groups/admin', 'UniqueID']],
+    [PATHS.dseditgroup, ['-o', 'checkmember', '-m', 'agent;rm', 'admin']],
+    [PATHS.dseditgroup, ['-o', 'checkmember', '-m', 'agent', 'wheel']],
     [PATHS.dseditgroup, ['-o', 'edit', '-a', 'agent', '-t', 'user', 'admin']],
     [PATHS.sysadminctl, ['-addUser', 'agent']],
     [PATHS.id, ['-u', 'agent']],

@@ -131,6 +131,8 @@ export interface Choices {
   agent: AgentChoice | null;
   /** null: agent if one is created, else this account. */
   loginAs?: LoginAs | null;
+  /** The agent account's name. null: "agent". */
+  agentName?: string | null;
 }
 
 export interface StepContext {
@@ -187,7 +189,7 @@ export interface StepDef {
   /** Installs with Homebrew, which only its owner (an admin) may run. */
   brew?: boolean;
   /** Its apply first asks for a new password for this account (simulated as such). */
-  newPasswordFor?: string;
+  newPasswordFor?: (choices: Choices) => string;
   check(ctx: StepContext): Promise<CheckResult>;
   apply?(ctx: StepContext): Promise<void>;
   guide?: Guide;
@@ -289,6 +291,8 @@ export type Intent =
   | { type: 'choosePreset'; preset: PresetId }
   | { type: 'chooseRunner'; runner: RunnerId }
   | { type: 'chooseAgent'; agent: AgentChoice }
+  /** Names the agent account (see accountNameError). */
+  | { type: 'nameAgent'; name: string }
   | { type: 'unlock' }
   /** Picks an option of a step's `choice`. */
   | { type: 'choose'; id: string; value: string }

@@ -1,5 +1,5 @@
 import type { Role, StepContext, StepDef, System } from '../types';
-import { AGENT_ACCOUNT, PATHS, firstLine, lastLine, probe, quote } from '../util';
+import { PATHS, agentName, firstLine, lastLine, probe, quote } from '../util';
 
 /** admin if the user is in the admin group (`id -Gn`). Unknown counts as admin, as before roles existed. */
 export async function detectRole(sys: System): Promise<Role> {
@@ -25,22 +25,23 @@ export const ACCESS_GROUPS = [
 
 /** Does the agent account exist, is it (wrongly) an admin, and which remote access does it lack? */
 export async function agentAccount(ctx: StepContext): Promise<{ exists: boolean; admin: boolean; noAccess: string[] }> {
-  const r = await probe(ctx, PATHS.dscl, ['.', '-read', `/Users/${AGENT_ACCOUNT}`, 'UniqueID']);
+  const name = agentName(ctx.choices);
+  const r = await probe(ctx, PATHS.dscl, ['.', '-read', `/Users/${name}`, 'UniqueID']);
   if (r.code !== 0 || !/^UniqueID:\s*\d+/m.test(r.stdout)) return { exists: false, admin: false, noAccess: [] };
-  const g = await probe(ctx, PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, 'admin']);
+  const g = await probe(ctx, PATHS.dseditgroup, ['-o', 'checkmember', '-m', name, 'admin']);
   const noAccess: string[] = [];
   for (const a of ACCESS_GROUPS) {
     // "yes …" member, "no …" restricted and not a member; anything else: no such group = everyone allowed.
-    const m = await probe(ctx, PATHS.dseditgroup, ['-o', 'checkmember', '-m', AGENT_ACCOUNT, a.group]);
+    const m = await probe(ctx, PATHS.dseditgroup, ['-o', 'checkmember', '-m', name, a.group]);
     if (/^no\b/.test(m.stdout.trim())) noAccess.push(a.name);
   }
   return { exists: true, admin: /^yes\b/.test(g.stdout.trim()), noAccess };
 }
 
 /** Lets the agent use SSH and Screen Sharing where access is limited to some users. */
-export function accessScript(): string {
+export function accessScript(name: string): string {
   return ACCESS_GROUPS.map(
-    (a) => `if ${PATHS.dscl} . -read /Groups/${a.group} >/dev/null 2>&1; then ${PATHS.dseditgroup} -o edit -a ${AGENT_ACCOUNT} -t user ${a.group}; fi`,
+    (a) => `if ${PATHS.dscl} . -read /Groups/${a.group} >/dev/null 2>&1; then ${PATHS.dseditgroup} -o edit -a ${quote(name)} -t user ${a.group}; fi`,
   ).join('\n');
 }
 
@@ -49,46 +50,54 @@ export function accessScript(): string {
  * (never the script text, never maclab's own command lines); sysadminctl with
  * an admin's credentials also gives the account a FileVault secure token.
  */
-export function createAgentScript(adminUser: string): string {
+export function createAgentScript(adminUser: string, name: string): string {
   return [
     'set -e',
     's="$MACLAB_SECRETS"',
-    `${PATHS.sysadminctl} -addUser ${AGENT_ACCOUNT} -fullName Agent -password "$(cat "$s/new-password")" -adminUser ${quote(adminUser)} -adminPassword "$(cat "$s/admin-password")"`,
+    `${PATHS.sysadminctl} -addUser ${quote(name)} -fullName ${quote(fullName(name))} -password "$(cat "$s/new-password")" -adminUser ${quote(adminUser)} -adminPassword "$(cat "$s/admin-password")"`,
     'rm -f "$s/new-password" "$s/admin-password"',
-    accessScript(),
+    accessScript(name),
   ].join('\n');
 }
+
+/** The account's full name: its short name, capitalised ("agent" → "Agent"). */
+export const fullName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 export const agentSteps: StepDef[] = [
   {
     id: 'account.agent',
     screen: 'agent',
     title: 'Agent account',
-    goal: `Standard account "${AGENT_ACCOUNT}" exists`,
-    why: `Creates a standard (non-admin) account named "${AGENT_ACCOUNT}" for the runner and the AI tools. You choose its password; this account stays for managing the Mac.`,
+    goal: (c) => `Standard account "${agentName(c)}" exists`,
+    why: 'Creates a standard (non-admin) account for the runner and the AI tools, named "agent" unless you pick another name. You choose its password; this account stays for managing the Mac.',
     mode: 'auto',
     admin: true,
     password: true,
-    newPasswordFor: AGENT_ACCOUNT,
+    newPasswordFor: (c) => agentName(c),
     appliesTo: (c) => c.agent === 'create',
-    commands: (_c, sys) => [
-      `sudo ${PATHS.sysadminctl} -addUser ${AGENT_ACCOUNT} -fullName Agent -password <new password> -adminUser ${quote(sys.user)} -adminPassword <your password>`,
-      ...ACCESS_GROUPS.map((a) => `sudo ${PATHS.dseditgroup} -o edit -a ${AGENT_ACCOUNT} -t user ${a.group}   # if ${a.name} is limited to some users`),
-    ],
+    commands: (c, sys) => {
+      const name = agentName(c);
+      return [
+        `sudo ${PATHS.sysadminctl} -addUser ${quote(name)} -fullName ${quote(fullName(name))} -password <new password> -adminUser ${quote(sys.user)} -adminPassword <your password>`,
+        ...ACCESS_GROUPS.map((a) => `sudo ${PATHS.dseditgroup} -o edit -a ${quote(name)} -t user ${a.group}   # if ${a.name} is limited to some users`),
+      ];
+    },
     async check(ctx) {
+      const name = agentName(ctx.choices);
       const a = await agentAccount(ctx);
-      if (!a.exists) return { ok: false, detail: `No "${AGENT_ACCOUNT}" account yet` };
-      if (a.admin) return { ok: false, detail: `"${AGENT_ACCOUNT}" exists but is an administrator` };
-      if (a.noAccess.length) return { ok: false, detail: `"${AGENT_ACCOUNT}" can't use ${a.noAccess.join(' or ')} yet` };
-      return { ok: true, detail: `"${AGENT_ACCOUNT}" is a standard account with SSH and Screen Sharing` };
+      if (!a.exists) return { ok: false, detail: `No "${name}" account yet` };
+      if (a.admin) return { ok: false, detail: `"${name}" exists but is an administrator` };
+      if (a.noAccess.length) return { ok: false, detail: `"${name}" can't use ${a.noAccess.join(' or ')} yet` };
+      return { ok: true, detail: `"${name}" is a standard account with SSH and Screen Sharing` };
     },
     async apply(ctx) {
+      const name = agentName(ctx.choices);
       const a = await agentAccount(ctx);
       if (a.exists && !a.admin && a.noAccess.length) {
         // Created earlier (or by hand): only grant remote access.
         ctx.progress('applying');
-        const r = await ctx.sys.execAsAdmin(accessScript(), {
-          reason: `let "${AGENT_ACCOUNT}" use ${a.noAccess.join(' and ')}`,
+        const r = await ctx.sys.execAsAdmin(accessScript(name), {
+          reason: `let "${name}" use ${a.noAccess.join(' and ')}`,
           onLine: (l) => ctx.log(l),
           timeoutMs: 60_000,
         });
@@ -98,18 +107,18 @@ export const agentSteps: StepDef[] = [
       if (a.exists)
         throw new Error(
           a.admin
-            ? `"${AGENT_ACCOUNT}" already exists and is an administrator. In System Settings → Users & Groups, turn off "Allow this user to administer this computer" for it.`
-            : `"${AGENT_ACCOUNT}" already exists`,
+            ? `"${name}" already exists and is an administrator. In System Settings → Users & Groups, turn off "Allow this user to administer this computer" for it.`
+            : `"${name}" already exists`,
         );
       if (!ctx.askNewPassword || !ctx.askPassword) throw new Error('This front end cannot ask for passwords');
-      const pw = await ctx.askNewPassword(AGENT_ACCOUNT);
+      const pw = await ctx.askNewPassword(name);
       if (pw === null) throw new Error('Cancelled at the password prompt');
-      const admin = await ctx.askPassword(`create the "${AGENT_ACCOUNT}" account`);
+      const admin = await ctx.askPassword(`create the "${name}" account`);
       if (admin === null) throw new Error('Cancelled at the password prompt');
       ctx.progress('applying');
       ctx.log(`$ ${agentSteps[0]!.commands!(ctx.choices, ctx.sys, ctx.role)[0]}`);
-      const r = await ctx.sys.execAsAdmin(createAgentScript(ctx.sys.user), {
-        reason: `create the "${AGENT_ACCOUNT}" account`,
+      const r = await ctx.sys.execAsAdmin(createAgentScript(ctx.sys.user, name), {
+        reason: `create the "${name}" account`,
         password: admin,
         secrets: { 'new-password': pw, 'admin-password': admin },
         onLine: (l) => ctx.log(l),

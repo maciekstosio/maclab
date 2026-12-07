@@ -1,8 +1,9 @@
 import { OVERRIDE_SETS, ALL_STEPS } from './engine';
 import { DASHBOARD, FLOW, OVERRIDES, ROLES, type Choices, type Intent, type Mode, type Override, type Role, type ScreenId } from './types';
 import { RUNNERS } from './steps/runner';
+import { accountNameError } from './util';
 
-const CHOICE_VALUES: { [K in keyof Choices]-?: string[] } = {
+const CHOICE_VALUES: { [K in Exclude<keyof Choices, 'agentName'>]-?: string[] } = {
   preset: ['gui-host', 'secure'],
   runner: Object.keys(RUNNERS),
   agent: ['create', 'self'],
@@ -36,7 +37,7 @@ Modes (default: real — checks this Mac and changes it when you press Apply / S
 Other:
   --screen <id>          open a screen directly: ${[...FLOW, ...DASHBOARD].join(', ')}
   --role <role>          act as an ${ROLES.join(' or a ')} user (default: from your groups; test mode: admin)
-  --choose <k=v,…>       make choices at start: ${Object.entries(CHOICE_VALUES).map(([k, v]) => `${k}=${v.join('|')}`).join(', ')}
+  --choose <k=v,…>       make choices at start: ${Object.entries(CHOICE_VALUES).map(([k, v]) => `${k}=${v.join('|')}`).join(', ')}, agentName=<name>
   --speed <n>            simulated timing (1 realistic, 0 instant)
   --print                (TUI) render one frame and exit
   --panel                open the override panel at start (hybrid/test)
@@ -91,7 +92,13 @@ export function parseCli(argv: string[]): CliOptions {
       [v, i] = value(i, 'choose');
       for (const pair of v.split(',')) {
         const [k, val] = pair.split('=') as [keyof Choices, string];
-        if (!CHOICE_VALUES[k]?.includes(val)) throw new Error(`--choose ${pair}: expected one of ${Object.entries(CHOICE_VALUES).map(([n, vs]) => `${n}=${vs.join('|')}`).join(', ')}`);
+        if (k === 'agentName') {
+          const error = accountNameError(val ?? '', '');
+          if (error) throw new Error(`--choose ${pair}: ${error}`);
+          o.choices.agentName = val;
+          continue;
+        }
+        if (!CHOICE_VALUES[k as keyof typeof CHOICE_VALUES]?.includes(val)) throw new Error(`--choose ${pair}: expected one of ${Object.entries(CHOICE_VALUES).map(([n, vs]) => `${n}=${vs.join('|')}`).join(', ')}`);
         (o.choices as Record<string, string>)[k] = val;
       }
     } else if (is('speed')) {
@@ -114,11 +121,12 @@ export function parseCli(argv: string[]): CliOptions {
   return o;
 }
 
-/** The intents that make these choices, in wizard order (preset, agent, who logs in, runner). */
+/** The intents that make these choices, in wizard order (preset, agent and its name, who logs in, runner). */
 export function choiceIntents(c: Partial<Choices>): Intent[] {
   const out: Intent[] = [];
   if (c.preset) out.push({ type: 'choosePreset', preset: c.preset });
   if (c.agent) out.push({ type: 'chooseAgent', agent: c.agent });
+  if (c.agentName) out.push({ type: 'nameAgent', name: c.agentName });
   if (c.loginAs) out.push({ type: 'choose', id: 'preset.autologin', value: c.loginAs });
   if (c.runner) out.push({ type: 'chooseRunner', runner: c.runner });
   return out;
