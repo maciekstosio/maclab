@@ -9,7 +9,7 @@
 //                                        # screen recording of the VM window → results/<run>/recording.mov
 //   bun run e2e -- --agent self          # single-user flow (no agent account); default: create "agent"
 //   bun run e2e -- --keep                # leave the VM running to poke at (tart list / tart delete)
-//   bun run e2e -- --android             # also install Java and the Android SDK for real (a few GB, ~10 min)
+//   bun run e2e -- --android             # also install Java and the shared Android SDK for real (a few GB, ~10 min)
 //   bun run e2e -- --image <tart image>  # default: ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.2
 //
 // Needs `tart` (https://github.com/openai/tart). The vanilla images log in
@@ -173,7 +173,7 @@ async function main() {
       await sshLive('/opt/homebrew/bin/brew uninstall gh');
       must('/usr/bin/scp', [...sshOpts, join(build, 'maclab-e2e'), `agent@${ip}:maclab-e2e`], { env: agentEnv });
       const agentCode = await sshLive(
-        `./maclab-e2e --i-am-a-vm --phase agent --runner ${runner} --admin-name ${user} --password '${password}' --out ~/report-agent.json`,
+        `./maclab-e2e --i-am-a-vm --phase agent --runner ${runner} --admin-name ${user} --password '${password}'${android ? ' --android' : ''} --out ~/report-agent.json`,
         'agent',
       );
       sh('/usr/bin/scp', [...sshOpts, `agent@${ip}:report-agent.json`, results], { env: agentEnv });

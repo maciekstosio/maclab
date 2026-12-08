@@ -286,6 +286,9 @@ describe('update checks', () => {
 
   test('mise: outdated tools (real), none', async () => {
     expect(await check('update.mise', answering({ [MISE]: 'mise-outdated' }))).toEqual({ ok: false, detail: '2 outdated: node 26.13.1 → 26.14.0, pnpm 12.25.1 → 12.26.0' });
+    expect(await check('update.mise-shared', answering({ [MISE]: 'mise-outdated' }))).toEqual({ ok: true, detail: 'Everything up to date' });
+    expect(await check('update.mise', answering({ [MISE]: 'mise-outdated.shared' }))).toEqual({ ok: false, detail: '1 outdated: rust 1.92.0 → 1.93.0' });
+    expect(await check('update.mise-shared', answering({ [MISE]: 'mise-outdated.shared' }))).toEqual({ ok: false, detail: '1 outdated: bun 1.1.0 → 1.4.5' });
     expect(await check('update.mise', answering({ [MISE]: 'mise-outdated.none' }))).toEqual({ ok: true, detail: 'Everything up to date' });
     expect(await check('update.mise', answering({}))).toEqual({ ok: false, detail: 'mise is not installed' });
   });
@@ -321,10 +324,17 @@ describe('package checks', () => {
     expect(docker.calls.filter((c) => !c.startsWith('write '))).toEqual([]);
   });
 
-  test('mise items: the active (global) version, else not installed', async () => {
+  test('shared mise items: a system install with its shims on PATH; your own install alone does not count', async () => {
     const LS = (t: string) => `${PATHS.mise} ls --installed --json ${t}`;
-    expect(await check('pkg.node', answering({ [LS('node')]: 'mise-ls-node' }))).toEqual({ ok: true, detail: '26.13.1 (mise)' });
+    const shared = answering({ [LS('node')]: 'mise-ls-node.shared' });
+    expect(await check('pkg.node', shared)).toEqual({ ok: false, detail: '26.14.0 (shared), not on PATH' });
+    await shared.writeFile(PATHS.etcPaths, '/usr/local/share/mise/shims\n/usr/local/bin\n/usr/bin\n');
+    expect(await check('pkg.node', shared)).toEqual({ ok: true, detail: '26.14.0 (shared)' });
+    expect(await check('pkg.node', answering({ [LS('node')]: 'mise-ls-node' }))).toEqual({ ok: false, detail: '26.13.1 for your account only' });
+    // Installed but not requested by the system config (a failed `config set`, seen in the VM): other accounts can't run it.
+    expect(await check('pkg.uv', answering({ [LS('uv')]: 'mise-ls-uv.unrequested' }))).toEqual({ ok: false, detail: '0.13.13 (shared), not in /etc/mise/config.toml' });
     expect(await check('pkg.uv', answering({ [LS('uv')]: 'mise-ls-uv.missing' }))).toEqual({ ok: false, detail: 'not installed' });
+    expect(await check('pkg.rust', answering({ [LS('rust')]: 'mise-ls-node' }))).toEqual({ ok: true, detail: '26.13.1 (mise)' });
     expect(isReadOnlyCommand(PATHS.mise, ['ls', '--installed', '--json', 'node'], HOME)).toBe(true);
     expect(isReadOnlyCommand(PATHS.mise, ['ls', '--installed', '--json', 'node;rm'], HOME)).toBe(false);
   });
@@ -369,16 +379,17 @@ describe('mobile package checks', () => {
     expect(await check('pkg.ios-simulator', answering({}))).toEqual({ ok: false, detail: 'needs Xcode' });
   });
 
-  test('Android: tools from the cask, SDK parts and the virtual device per user', async () => {
+  test('Android: tools from the cask, the shared SDK, the virtual device per user', async () => {
     const sys = answering({});
     await sys.writeFile(`${PATHS.androidCmdlineTools}/source.properties`, fixture('android-cmdline-tools').stdout);
     expect(await check('pkg.android-tools', sys)).toEqual({ ok: true, detail: '22.0' });
     expect(await check('pkg.android-sdk', sys)).toEqual({ ok: false, detail: 'not installed' });
-    const sdk = `${sys.home}/Library/Android/sdk`;
-    await sys.writeFile(`${sdk}/platform-tools/source.properties`, fixture('android-platform-tools').stdout);
-    await sys.writeFile(`${sdk}/emulator/source.properties`, fixture('android-emulator').stdout);
-    expect(await check('pkg.android-sdk', sys)).toEqual({ ok: false, detail: 'virtual device missing' });
-    await sys.writeFile(`${sys.home}/.android/avd/maclab.ini`, 'avd.ini.encoding=UTF-8\n');
+    await sys.writeFile(`${PATHS.androidSdk}/platform-tools/source.properties`, fixture('android-platform-tools').stdout);
+    expect(await check('pkg.android-sdk', sys)).toEqual({ ok: false, detail: 'emulator missing' });
+    await sys.writeFile(`${PATHS.androidSdk}/emulator/source.properties`, fixture('android-emulator').stdout);
     expect(await check('pkg.android-sdk', sys)).toMatchObject({ ok: true, detail: expect.stringMatching(/^platform-tools 37\.0\.3, emulator /) });
+    expect(await check('pkg.android-emulator', sys)).toEqual({ ok: false, detail: 'not created' });
+    await sys.writeFile(`${sys.home}/.android/avd/maclab.ini`, 'avd.ini.encoding=UTF-8\n');
+    expect(await check('pkg.android-emulator', sys)).toEqual({ ok: true, detail: 'maclab' });
   });
 });

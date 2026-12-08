@@ -1,0 +1,8 @@
+{
+  "cmd": "/opt/homebrew/bin/mise ls --installed --json node",
+  "code": 0,
+  "stdout": "[\n  {\n    \"version\": \"26.13.1\",\n    \"requested_version\": \"lts\",\n    \"install_path\": \"/Users/admin/.local/share/mise/installs/node/26.13.1\",\n    \"installed\": true,\n    \"active\": false\n  },\n  {\n    \"version\": \"26.14.0\",\n    \"requested_version\": \"lts\",\n    \"install_path\": \"/usr/local/share/mise/installs/node/26.14.0\",\n    \"source\": {\n      \"type\": \"mise.toml\",\n      \"path\": \"/etc/mise/config.toml\"\n    },\n    \"installed\": true,\n    \"active\": true\n  }\n]\n",
+  "stderr": "",
+  "source": "vm",
+  "note": "A shared install (mise install --system, requested in /etc/mise/config.toml) next to an older one of this account's own. Shape from a Tart VM run (macOS 26.6.2); home folder renamed."
+}

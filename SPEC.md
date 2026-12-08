@@ -469,8 +469,12 @@ Layers, cheapest first (`bun test packages`):
 - **TS for logic, shell for commands**, all commands visible (see §4).
 - **admin manages, a standard `agent` user runs the AI tools** (2026-12-07).
   Each user runs their own maclab; admin-level items are greyed out for
-  standard users, with Unlock (admin password). Agents get runtimes and tools
-  through mise (no sudo); Homebrew stays admin-only. See §11.
+  standard users, with Unlock (admin password). Homebrew stays admin-only. See §11.
+- **Packages are shared, installed by an admin** (2026-12-07): the admin installs
+  once, every account (and every agent account added later) uses them, nothing
+  to set up again. mise tools via `mise install --system`, the Android SDK in
+  `/opt/android-sdk`; both root-owned, only an admin changes them. Per account:
+  Rust (rustup has no system install) and the Android virtual device. See §11.2.
 - **The agent account's name is editable**, `agent` by default (2026-12-07). See §3.4a.
 - **Xcode via xcodes, signed in through maclab's own dialog** (2026-12-07). See §11.2 Packages.
 
@@ -489,8 +493,9 @@ Layers, cheapest first (`bun test packages`):
   (§11.2) — engine, both UIs and tests done. Remaining: start at login (needs
   packaging, issue #1), real-Mac check of the update rows, Xcode (M3).
 - **M3 — Packages (done, one real check left):** built-in groups Mobile / Web /
-  Backend / AI, Xcode via xcodes, iOS Simulator, Android SDK (§11.2). VM e2e
-  installs Redis, uv, Java and the Android SDK for real. Remaining: one real
+  Backend / AI, Xcode via xcodes, iOS Simulator, Android SDK (§11.2), shared by
+  every account (third part). VM e2e installs Redis, uv, Java and the Android SDK
+  for real as the admin; the agent account uses them with nothing of its own. Remaining: one real
   Xcode install with an Apple ID (can't run in the VM).
 - **M4 — Settings per account.**
 
@@ -513,10 +518,11 @@ maclab keeps running after the first setup. Decided 2026-12-07.
   runner and the AI CLIs. Created by a wizard step on the admin side
   (recommended, skippable: "use this account instead").
 - **Machine-wide (admin):** system settings, Homebrew + its packages and casks,
-  apps in `/Applications`, Xcode + simulators, Tailscale, macOS updates.
-- **Per user:** mise runtimes and tools (no admin needed — agents install what
-  they need with mise), runner in `~/Applications` + its LaunchAgent,
-  Claude/Codex logins, git/SSH keys.
+  apps in `/Applications`, Xcode + simulators, Tailscale, macOS updates, the
+  Packages screen's mise runtimes (system installs) and the Android SDK.
+- **Per user:** runner in `~/Applications` + its LaunchAgent, Claude/Codex
+  logins, git/SSH keys, Rust, the Android virtual device, and any mise tools an
+  account adds for itself (`mise use -g`, no admin needed).
 - Agents don't `brew install`; Homebrew stays single-owner (admin). Anything
   only Homebrew has goes through admin (or **Unlock**, below).
 - **Each user runs their own maclab** (starts at login). A standard user sees
@@ -542,7 +548,8 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
   still as the preset set them (updates can reset them), free disk space,
   **who is logged in right now** (console user, other GUI sessions, SSH).
   Each problem has a **Fix** where maclab can fix it.
-- **Updates**: outdated Homebrew packages, Xcode, mise runtimes. Nothing is
+- **Updates**: outdated Homebrew packages, Xcode, mise runtimes (shared and the
+  account's own). Nothing is
   updated automatically; each on a button press. macOS updates are not in
   maclab: you install them in System Settings → Software Update (its restart
   keeps FileVault unlocked). maclab turns off automatic macOS update installs
@@ -568,12 +575,18 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
 - **Android** (M3, decided 2026-12-07): command-line tools only, no Android
   Studio. `android-commandlinetools` cask, then `sdkmanager` (licenses
   accepted) installs platform-tools (adb), the latest platform, build-tools,
-  the emulator and an arm64 system image into `~/Library/Android/sdk` per user,
-  and creates one AVD. NDK and CMake are left to Gradle, which fetches the exact
-  versions a React Native project pins (licenses are already accepted). Enough to
+  the emulator and an arm64 system image. Shared (2026-12-07, "admin only"): one SDK
+  in `/opt/android-sdk`, root-owned and readable by everyone, installed by an
+  admin; each account creates its own AVD from it. NDK and CMake: Gradle fetches
+  the exact versions a React Native project pins, but can't write the shared SDK
+  as a standard user, so an admin adds them (`sudo sdkmanager
+  --sdk_root=/opt/android-sdk "ndk;<version>"`). (A group-writable SDK with an
+  inherited ACL also worked in the VM; not chosen: agents could change what
+  other accounts use.) Enough to
   build React Native apps, run them on a USB or Wi-Fi (`adb pair`) device, and on
-  the emulator (in the desktop session; `-no-window` over SSH). `ANDROID_HOME`
-  and PATH go in the user's shell profile.
+  the emulator (in the desktop session; `-no-window` over SSH). adb, emulator and
+  avdmanager go on everyone's PATH (`/etc/paths.d/android-sdk`); `ANDROID_HOME`
+  in each account's `~/.zprofile` (the AVD step).
 
 Implemented (M3, first part):
 - Dashboard screen `packages` (`DASHBOARD = ['doctor', 'packages', 'updates']`),
@@ -592,8 +605,9 @@ Implemented (M3, first part):
   (no brew call; every formula of the item must be there); casks look for the
   app and read its `CFBundleShortVersionString`; mise items run `mise ls
   --installed --json <tool>` (active version, else newest).
-- Installs: mise `use -g <tool>@<version>` as the user; Homebrew as on
-  Essentials (admin directly, a standard user after Unlock as Homebrew's owner).
+- Installs: Homebrew as on Essentials (admin directly, a standard user after
+  Unlock as Homebrew's owner). mise items: see the third part (originally `mise
+  use -g` per user).
 - TUI: `k` Packages, space ticks / unticks.
 
 Implemented (M3, second part):
@@ -613,10 +627,42 @@ Implemented (M3, second part):
 - `pkg.ios-simulator` (admin, after Xcode): check `xcrun simctl list runtimes
   --json` (newest available iOS runtime); apply `xcodebuild -downloadPlatform iOS`.
 - `pkg.android-tools` (cask `android-commandlinetools`; check its
-  `source.properties`) and `pkg.android-sdk` (per user, after Java): a bash script
-  (see Android above), check = platform-tools + emulator `source.properties` and
-  `~/.android/avd/maclab.ini`. `bun run e2e -- --android` installs Java and the SDK
-  for real in the VM.
+  `source.properties`) and `pkg.android-sdk` (see the third part).
+
+Implemented (M3, third part: shared packages, decided 2026-12-07 "Admin only"):
+- **mise items** (Java, Node, pnpm, Bun, Python, uv) need an admin (`password`,
+  so Unlock for a standard user). One root script: mise's own state in
+  `/var/root/.maclab-mise` (`HOME`, `MISE_SYSTEM_PACKAGES_SUDO=false`),
+  `mise install --system <tool>@<version>` (→ `/usr/local/share/mise/installs`,
+  root-owned, readable by all), `<tool> = "<version>"` added under `[tools]` in
+  `/etc/mise/config.toml` (every account's default, lowest precedence: an account
+  can still `mise use -g` its own version; written by the script, since `mise
+  config set --system` refuses the untrusted system config even with
+  `MISE_TRUSTED_CONFIG_PATHS`, seen in the VM; readers need no trust), `mise reshim --system`, and
+  `/usr/local/share/mise/shims` as the first line of `/etc/paths`. First, not
+  `/etc/paths.d`: path_helper appends those after `/usr/bin`, whose `python3` and
+  `java` are macOS stubs (seen in the VM). Check: an installed version whose
+  `install_path` is under the system dir, and the shims line in `/etc/paths`; an
+  install of the account's own only reads "<v> for your account only".
+- **Rust** stays per account (`mise use -g rust@stable`, no admin): rustup has no
+  system install (`mise install --system rust` installs nothing, seen in the VM).
+- **Android**: `pkg.android-sdk` (admin, after the tools and Java): one root script
+  (shared Java via mise) into `/opt/android-sdk`, then `chmod -R a+rX` and
+  `/etc/paths.d/android-sdk`; check = platform-tools + emulator `source.properties`.
+  `pkg.android-emulator` (per account, after the SDK): the newest arm64 image in
+  the SDK → `avdmanager create avd -n maclab`, `ANDROID_HOME` in `~/.zprofile`;
+  check = `~/.android/avd/maclab.ini`.
+- **Updates**: `update.mise-shared` (admin): `mise outdated --json` entries whose
+  `source.path` is `/etc/mise/config.toml`; **Upgrade all** = root `mise upgrade`
+  (root's mise has no global config: only the shared tools), then `reshim
+  --system`. `update.mise` (per account): the other entries; upgrades them by name,
+  so mise doesn't try the shared ones (a non-root `mise upgrade` fails on them:
+  "automatic system installation currently supports binary-download backends only").
+- VM e2e (`bun run e2e -- --android`): the admin installs Redis, uv (shared), and
+  with `--android` the tools, Java, the SDK and its AVD, then runs the shared upgrade;
+  the agent account finds uv, Java and the SDK installed with no
+  `~/.local/share/mise/installs`, runs `uv` from the shims in a login shell, and
+  creates its own AVD.
 - **Settings**: per user, with admin-level ones greyed out for standard users.
 - **Menu bar**: an app icon for both users that opens maclab (a minimal Open / Quit menu).
 
@@ -636,7 +682,7 @@ Implemented (M2):
 - **Updates**, all on a button press: `update.brew` (`brew outdated --json=v2` with
   `HOMEBREW_NO_AUTO_UPDATE=1`; **Upgrade all** = `brew upgrade`, as Homebrew's
   owner after Unlock); `update.mise` (`mise outdated --json` / `mise upgrade`, per
-  user). **No macOS row** (decided 2026-12-07): you install macOS updates yourself in
+  user; split into shared and own in M3, see §11.2 Packages). **No macOS row** (decided 2026-12-07): you install macOS updates yourself in
   System Settings → Software Update, which restarts with FileVault unlocked;
   maclab only makes sure macOS doesn't install them by itself (Doctor).
 - **Menu bar** (GUI): a template `Tray` icon (`apps/desktop/assets/trayTemplate*.png`,

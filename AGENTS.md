@@ -41,7 +41,7 @@ MACLAB_SCREENSHOT=/tmp/d.png MACLAB_SCREENSHOT_HEIGHT=1500 …electron apps/desk
 bun run capture --label <name>                            # record read-only command output as fixtures
 bun run e2e                                               # real run in a throwaway Tart VM (needs tart + Local Network access)
 bun run e2e -- --record                                   # same, plus a video of the VM window in e2e/results/<run>/
-bun run e2e -- --android                                  # also install Java + the Android SDK for real (a few GB)
+bun run e2e -- --android                                  # also install Java + the shared Android SDK for real (a few GB)
 bun run pr-shots <pr> <files…>                            # publish screenshots for a PR, prints Markdown to paste
 ```
 
@@ -64,6 +64,9 @@ The GUI lives in the menu bar: closing the window hides it; quit from the icon's
 - Fixtures come from real Macs and must be redacted: review every captured file
   for names, emails, hostnames, IPs, tokens before committing.
 - `packages/core` must stay free of Node and DOM imports.
+- Packages are shared: an admin installs them once for every account (root
+  script, e.g. `mise install --system`, `/opt/android-sdk`), never into one
+  account's home, unless the tool can't be shared (Rust, the Android virtual device).
 - Never put a password on a command line (it shows in `ps`): pass it on stdin
   or as `execAsAdmin(…, { secrets })`, and show `<password>` in `commands()`.
   Homebrew never runs as root (`sudo -u <owner of /opt/homebrew>`).

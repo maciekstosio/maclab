@@ -437,13 +437,13 @@ describe('dashboard', () => {
   test('Updates: nothing runs until pressed; Upgrade all runs that one', async () => {
     const { engine, view, step, statuses } = await setup('fresh', { state: { version: 3, setupDone: true, ...done }, extra: { 'tool.mise': 'done' } });
     await engine.dispatch({ type: 'goto', screen: 'updates' });
-    expect(view().steps.map((s) => s.id)).toEqual(['update.brew', 'update.mise']);
+    expect(view().steps.map((s) => s.id)).toEqual(['update.brew', 'update.mise-shared', 'update.mise']);
     expect(view().canNext).toBe(false);
     await engine.dispatch({ type: 'applyAll' });
-    expect(Object.values(statuses())).toEqual(['missing', 'missing']);
+    expect(Object.values(statuses())).toEqual(['missing', 'missing', 'missing']);
     await engine.dispatch({ type: 'runStep', id: 'update.mise' });
     expect(statuses()['update.mise']).toBe('done');
-    expect(step('update.mise').log.join('\n')).toContain('[simulated] $ /opt/homebrew/bin/mise upgrade');
+    expect(step('update.mise').log.join('\n')).toContain('[simulated] $ /opt/homebrew/bin/mise upgrade <your tools>');
   });
 
   test('admin who handed the runner to an agent account: no runner or logins on their Doctor', async () => {
@@ -464,6 +464,7 @@ describe('dashboard', () => {
     await engine.dispatch({ type: 'goto', screen: 'updates' });
     expect(step('update.brew').managed).toBe(true);
     expect(step('update.mise').managed).toBe(false);
+    expect(step('update.mise-shared').managed).toBe(true);
     expect(step('update.brew').commands[0]).toContain("sudo -H -u <Homebrew's owner> /opt/homebrew/bin/brew upgrade");
   });
 });
@@ -498,13 +499,15 @@ describe('packages', () => {
     expect(step('tool.gh').selected).toBeNull();
   });
 
-  test('a standard user installs mise items; Homebrew ones are managed by admin', async () => {
-    const { engine, step } = await setup('done', { role: 'standard', state: done, extra: noPackages });
+  test('a standard user: shared items (Homebrew, mise, the Android SDK) are managed by admin; Rust and the virtual device are theirs', async () => {
+    const { engine, step } = await setup('done', { role: 'standard', state: done, extra: { ...noPackages, 'pkg.android-sdk': 'done' } });
     await engine.dispatch({ type: 'goto', screen: 'packages' });
-    expect(step('pkg.node').managed).toBe(false);
-    expect(step('pkg.cocoapods').managed).toBe(true);
+    for (const id of ['pkg.node', 'pkg.java', 'pkg.cocoapods', 'pkg.android-sdk']) expect(step(id).managed).toBe(true);
+    for (const id of ['pkg.rust', 'pkg.android-emulator']) expect(step(id).managed).toBe(false);
     await engine.dispatch({ type: 'applyAll' });
-    expect(step('pkg.node').status.kind).toBe('done');
+    expect(step('pkg.rust').status.kind).toBe('done');
+    expect(step('pkg.android-emulator').status.kind).toBe('done');
+    expect(step('pkg.node').status.kind).toBe('missing');
     expect(step('pkg.cocoapods').status.kind).toBe('missing');
   });
 });
