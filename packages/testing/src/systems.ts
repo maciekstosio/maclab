@@ -79,6 +79,10 @@ export class RecordingSystem implements System {
   readonly home = HOME;
   readonly calls: string[] = [];
   readonly files = new Map<string, string>();
+  /** Lines every execAsAdmin script "prints" (to drive `answers`). */
+  adminOutput: string[] = [];
+  /** What `answers` wrote, by file name. */
+  readonly answered: Record<string, string> = {};
   /** Each execAsAdmin's secrets (kept apart from `calls`, which stand for what `ps` could see). */
   readonly secrets: Record<string, string>[] = [];
   /** unlock(): the accepted administrator; `badPassword` is refused. */
@@ -102,6 +106,11 @@ export class RecordingSystem implements System {
   async execAsAdmin(script: string, opts: AdminExecOptions = {}): Promise<ExecResult> {
     this.calls.push(`(admin) ${script}`);
     if (opts.secrets) this.secrets.push(opts.secrets);
+    // What the script prints (adminOutput), answering mid-run questions as NodeSystem does.
+    for (const line of this.adminOutput) {
+      opts.onLine?.(line);
+      for (const a of opts.answers ?? []) if (a.when.test(line)) this.answered[a.file] = (await a.ask()) ?? 'cancel';
+    }
     // Unlocked, or given the password already: no prompt (as NodeSystem).
     if (!this.unlockedAs && opts.password === undefined && this.passwordProvider && (await this.passwordProvider(opts.reason ?? '')) === null)
       return { code: 1, stdout: '', stderr: 'User canceled.' };

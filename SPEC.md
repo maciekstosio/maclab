@@ -488,9 +488,10 @@ Layers, cheapest first (`bun test packages`):
 - **M2 — Dashboard (in progress):** Doctor, Updates, menu bar icon, GUI + TUI
   (§11.2) — engine, both UIs and tests done. Remaining: start at login (needs
   packaging, issue #1), real-Mac check of the update rows, Xcode (M3).
-- **M3 — Packages (in progress):** built-in groups Mobile / Web / Backend / AI.
-  Packages screen with Homebrew and mise items done; Xcode, iOS Simulator and
-  the Android SDK remain (§11.2).
+- **M3 — Packages (done, one real check left):** built-in groups Mobile / Web /
+  Backend / AI, Xcode via xcodes, iOS Simulator, Android SDK (§11.2). VM e2e
+  installs Redis, uv, Java and the Android SDK for real. Remaining: one real
+  Xcode install with an Apple ID (can't run in the VM).
 - **M4 — Settings per account.**
 
 ## 10. Open questions
@@ -567,8 +568,9 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
 - **Android** (M3, decided 2026-12-07): command-line tools only, no Android
   Studio. `android-commandlinetools` cask, then `sdkmanager` (licenses
   accepted) installs platform-tools (adb), the latest platform, build-tools,
-  NDK + CMake (React Native's native builds), the emulator and an arm64 system
-  image into `~/Library/Android/sdk` per user, and creates one AVD. Enough to
+  the emulator and an arm64 system image into `~/Library/Android/sdk` per user,
+  and creates one AVD. NDK and CMake are left to Gradle, which fetches the exact
+  versions a React Native project pins (licenses are already accepted). Enough to
   build React Native apps, run them on a USB or Wi-Fi (`adb pair`) device, and on
   the emulator (in the desktop session; `-no-window` over SSH). `ANDROID_HOME`
   and PATH go in the user's shell profile.
@@ -593,7 +595,28 @@ Implemented (M3, first part):
 - Installs: mise `use -g <tool>@<version>` as the user; Homebrew as on
   Essentials (admin directly, a standard user after Unlock as Homebrew's owner).
 - TUI: `k` Packages, space ticks / unticks.
-- Still to do in M3: Xcode (xcodes + Apple ID dialog), iOS Simulator, Android SDK.
+
+Implemented (M3, second part):
+- `pkg.xcode` (Mobile, admin): check = the Xcode `xcode-select -p` points into
+  (version from its Info.plist), else any Xcode Spotlight finds (`mdfind` by bundle
+  id; "not selected"). Apply: `brew install xcodes aria2` if needed; maclab's
+  **Sign in to Apple Developer** dialog (prompt `apple-id`); one root script:
+  Apple ID + password from secret files into `XCODES_USERNAME`/`XCODES_PASSWORD`,
+  `script -q /dev/null xcodes install --latest --select --experimental-unxip
+  --empty-trash`, then `xcodebuild -license accept` and `-runFirstLaunch`.
+  When xcodes prints its two-factor line, maclab shows the **Two-factor code**
+  prompt (`code`) and writes the code to `$MACLAB_SECRETS/code`, which the script's
+  input waits for (`AdminExecOptions.answers`). xcodes runs as root, so its
+  Apple session isn't kept for the next install: each Xcode install asks again.
+  Not tested against Apple for real (needs a real Apple ID); the script, prompts
+  and answer file are covered by tests.
+- `pkg.ios-simulator` (admin, after Xcode): check `xcrun simctl list runtimes
+  --json` (newest available iOS runtime); apply `xcodebuild -downloadPlatform iOS`.
+- `pkg.android-tools` (cask `android-commandlinetools`; check its
+  `source.properties`) and `pkg.android-sdk` (per user, after Java): a bash script
+  (see Android above), check = platform-tools + emulator `source.properties` and
+  `~/.android/avd/maclab.ini`. `bun run e2e -- --android` installs Java and the SDK
+  for real in the VM.
 - **Settings**: per user, with admin-level ones greyed out for standard users.
 - **Menu bar**: an app icon for both users that opens maclab (a minimal Open / Quit menu).
 

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { access, appendFile, mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile, chmod } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AdminExecOptions, ExecOptions, ExecResult, System } from '@maclab/core';
@@ -105,14 +105,15 @@ export class NodeSystem implements System {
     const dir = await mkdtemp(join(tmpdir(), 'maclab-'));
     try {
       let preamble = '';
-      if (opts.secrets && Object.keys(opts.secrets).length) {
+      if ((opts.secrets && Object.keys(opts.secrets).length) || opts.answers?.length) {
         const secrets = join(dir, 'secrets');
         await mkdir(secrets, { mode: 0o700 });
-        for (const [key, value] of Object.entries(opts.secrets)) {
+        for (const [key, value] of Object.entries(opts.secrets ?? {})) {
           if (!/^[\w.-]+$/.test(key)) throw new Error(`bad secret name ${key}`);
           await writeFile(join(secrets, key), value, { mode: 0o600 });
         }
         preamble = `MACLAB_SECRETS='${secrets}'\n`;
+        if (opts.answers?.length) opts = { ...opts, onLine: answering(opts, secrets) };
       }
       const file = join(dir, 'admin.sh');
       await writeFile(file, `#!/bin/bash\n${preamble}${script}\n`, { mode: 0o700 });
@@ -242,4 +243,26 @@ export class NodeSystem implements System {
     const r = await this.exec('/usr/bin/open', [url]);
     if (r.code !== 0) throw new Error(r.stderr.trim() || `open ${url} failed`);
   }
+}
+
+/**
+ * Wraps onLine: when a line matches an answer's `when` (once per answer), asks for
+ * it and writes it to the secrets folder (temp file + rename, so the script never
+ * reads half a file). The script polls for "$MACLAB_SECRETS/<file>".
+ */
+export function answering(opts: AdminExecOptions, secrets: string): (line: string) => void {
+  const done = new Set<string>();
+  return (line) => {
+    opts.onLine?.(line);
+    for (const a of opts.answers ?? []) {
+      if (done.has(a.file) || !a.when.test(line)) continue;
+      if (!/^[\w.-]+$/.test(a.file)) throw new Error(`bad answer name ${a.file}`);
+      done.add(a.file);
+      void a.ask().then(async (v) => {
+        const tmp = join(secrets, `.${a.file}.tmp`);
+        await writeFile(tmp, v ?? 'cancel', { mode: 0o600 });
+        await rename(tmp, join(secrets, a.file));
+      });
+    }
+  };
 }

@@ -182,11 +182,11 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
   useEffect(() => {
     setPw('');
     setConfirm('');
-    setName(v.prompt?.kind === 'admin-login' ? v.prompt.name : '');
+    setName(v.prompt?.kind === 'admin-login' || v.prompt?.kind === 'apple-id' ? v.prompt.name : '');
     setField(0);
   }, [v.prompt]);
   const fields: ('name' | 'pw' | 'confirm')[] =
-    v.prompt?.kind === 'admin-login' ? ['name', 'pw'] : v.prompt?.kind === 'new-password' ? ['pw', 'confirm'] : ['pw'];
+    v.prompt?.kind === 'admin-login' || v.prompt?.kind === 'apple-id' ? ['name', 'pw'] : v.prompt?.kind === 'new-password' ? ['pw', 'confirm'] : ['pw'];
   const editing = fields[Math.min(field, fields.length - 1)]!;
   const setters = { name: setName, pw: setPw, confirm: setConfirm };
 
@@ -206,7 +206,7 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
             type: 'submitPassword',
             password: pw,
             ...(v.prompt.kind === 'new-password' ? { confirm } : {}),
-            ...(v.prompt.kind === 'admin-login' ? { name } : {}),
+            ...(v.prompt.kind === 'admin-login' || v.prompt.kind === 'apple-id' ? { name } : {}),
           });
           setPw('');
           setConfirm('');
@@ -481,26 +481,34 @@ export function App({ engine, interactive, initialPanel = false }: { engine: Eng
               ? `Password for the new "${v.prompt.account}" account`
               : v.prompt.kind === 'admin-login'
                 ? 'Unlock with an administrator'
-                : 'Administrator password needed'}
+                : v.prompt.kind === 'apple-id'
+                  ? 'Sign in to Apple Developer'
+                  : v.prompt.kind === 'code'
+                    ? 'Two-factor code'
+                    : 'Administrator password needed'}
           </Text>
           <Text>
             {v.prompt.kind === 'new-password'
               ? `Choose a password (at least 8 characters). You'll use it to log in as ${v.prompt.account}.`
               : v.prompt.kind === 'admin-login'
                 ? `An administrator's name and password, to ${v.prompt.reason}. Kept in memory until you quit.`
-                : `maclab needs your password to ${v.prompt.reason}.`}
+                : v.prompt.kind === 'apple-id'
+                  ? `xcodes uses your Apple ID to ${v.prompt.reason}. They go straight to xcodes; maclab stores neither.`
+                  : v.prompt.kind === 'code'
+                    ? `Enter the 6-digit code shown on your iPhone or Mac to ${v.prompt.reason}.`
+                    : `maclab needs your password to ${v.prompt.reason}.`}
           </Text>
           {fields.map((f) => (
             <Text key={f} color={f === editing ? 'cyan' : undefined}>
-              {f === 'name' ? 'Name:     ' : f === 'confirm' ? 'Confirm:  ' : 'Password: '}
-              {f === 'name' ? name : '•'.repeat((f === 'pw' ? pw : confirm).length)}
+              {f === 'name' ? (v.prompt!.kind === 'apple-id' ? 'Apple ID: ' : 'Name:     ') : f === 'confirm' ? 'Confirm:  ' : v.prompt!.kind === 'code' ? 'Code:     ' : 'Password: '}
+              {f === 'name' ? name : v.prompt!.kind === 'code' ? pw : '•'.repeat((f === 'pw' ? pw : confirm).length)}
               {f === editing && <Text color="cyan">▌</Text>}
             </Text>
           ))}
           {v.prompt.error && <Text color="red">{v.prompt.error}</Text>}
           <Text dimColor>
             {fields.length > 1 ? 'tab: next field · ' : ''}enter: {field < fields.length - 1 ? 'next' : 'confirm'} · esc: cancel
-            {v.mode !== 'real' ? ` · simulated: ${v.prompt.kind === 'new-password' ? 'nothing is created' : 'any password works, "wrong" fails'}` : ''}
+            {v.mode !== 'real' ? ` · simulated: ${v.prompt.kind === 'new-password' ? 'nothing is created' : v.prompt.kind === 'code' ? 'any 6 digits work' : 'any password works, "wrong" fails'}` : ''}
           </Text>
         </Box>
       )}

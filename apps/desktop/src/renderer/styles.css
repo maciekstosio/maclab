@@ -824,3 +824,10 @@ pre {
   accent-color: var(--accent);
   flex-shrink: 0;
 }
+
+.dialog input.code-input {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 20px;
+  letter-spacing: 0.4em;
+  text-align: center;
+}
