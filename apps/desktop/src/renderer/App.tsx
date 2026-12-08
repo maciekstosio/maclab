@@ -708,23 +708,36 @@ function Connect({ v }: { v: ViewState }) {
 function PromptDialog({ prompt, simulated }: { prompt: Prompt; simulated: boolean }) {
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [name, setName] = useState(prompt.kind === 'admin-login' ? prompt.name : '');
+  const named = prompt.kind === 'admin-login' || prompt.kind === 'apple-id';
+  const [name, setName] = useState(named ? prompt.name : '');
   const first = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
   // A refused answer comes back as the same prompt with an error: start the password again.
   useEffect(() => {
     setPw('');
     setConfirm('');
-    (prompt.kind === 'admin-login' && prompt.name ? password : first).current?.focus();
+    (named && prompt.name ? password : first).current?.focus();
   }, [prompt]);
   const title =
-    prompt.kind === 'new-password' ? `Password for "${prompt.account}"` : prompt.kind === 'admin-login' ? 'Unlock with an administrator' : 'Administrator password';
+    prompt.kind === 'new-password'
+      ? `Password for "${prompt.account}"`
+      : prompt.kind === 'admin-login'
+        ? 'Unlock with an administrator'
+        : prompt.kind === 'apple-id'
+          ? 'Sign in to Apple Developer'
+          : prompt.kind === 'code'
+            ? 'Two-factor code'
+            : 'Administrator password';
   const text =
     prompt.kind === 'new-password'
       ? `Choose a password for the new "${prompt.account}" account (at least 8 characters). You'll use it to log in as ${prompt.account}.`
       : prompt.kind === 'admin-login'
         ? `Enter an administrator's name and password to ${prompt.reason}. maclab keeps them in memory until you quit.`
-        : `maclab needs your password to ${prompt.reason}.`;
+        : prompt.kind === 'apple-id'
+          ? `xcodes uses your Apple ID to ${prompt.reason}. They go straight to xcodes; maclab stores neither.`
+          : prompt.kind === 'code'
+            ? `Enter the 6-digit code shown on your iPhone or Mac to ${prompt.reason}.`
+            : `maclab needs your password to ${prompt.reason}.`;
   return (
     <div className="scrim">
       <form
@@ -733,26 +746,51 @@ function PromptDialog({ prompt, simulated }: { prompt: Prompt; simulated: boolea
         aria-labelledby="pw-title"
         onSubmit={(e) => {
           e.preventDefault();
-          send({ type: 'submitPassword', password: pw, ...(prompt.kind === 'new-password' ? { confirm } : {}), ...(prompt.kind === 'admin-login' ? { name } : {}) });
+          send({ type: 'submitPassword', password: pw, ...(prompt.kind === 'new-password' ? { confirm } : {}), ...(named ? { name } : {}) });
         }}
       >
         <h2 id="pw-title">{title}</h2>
         <p>{text}</p>
-        {prompt.kind === 'admin-login' && (
-          <input ref={first} type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label="Administrator name" placeholder="Name" autoComplete="username" data-testid="admin-name" />
+        {named && (
+          <input
+            ref={first}
+            type={prompt.kind === 'apple-id' ? 'email' : 'text'}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            aria-label={prompt.kind === 'apple-id' ? 'Apple ID' : 'Administrator name'}
+            placeholder={prompt.kind === 'apple-id' ? 'Apple ID (email)' : 'Name'}
+            autoComplete="username"
+            data-testid="admin-name"
+          />
         )}
-        <input
-          ref={(el) => {
-            password.current = el;
-            if (prompt.kind !== 'admin-login') first.current = el;
-          }}
-          type="password"
-          value={pw}
-          onChange={(e) => setPw(e.target.value)}
-          aria-label="Password"
-          placeholder={prompt.kind === 'password' ? undefined : 'Password'}
-          data-testid="password"
-        />
+        {prompt.kind === 'code' ? (
+          <input
+            ref={first}
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            className="code-input"
+            value={pw}
+            onChange={(e) => setPw(e.target.value.replace(/\D/g, ''))}
+            aria-label="Two-factor code"
+            placeholder="000000"
+            data-testid="password"
+          />
+        ) : (
+          <input
+            ref={(el) => {
+              password.current = el;
+              if (!named) first.current = el;
+            }}
+            type="password"
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            aria-label="Password"
+            placeholder={prompt.kind === 'password' ? undefined : 'Password'}
+            data-testid="password"
+          />
+        )}
         {prompt.kind === 'new-password' && (
           <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="Confirm password" placeholder="Again, to confirm" data-testid="password-confirm" />
         )}
@@ -763,7 +801,7 @@ function PromptDialog({ prompt, simulated }: { prompt: Prompt; simulated: boolea
         )}
         {simulated && (
           <p className="muted small">
-            Simulated: {prompt.kind === 'new-password' ? 'nothing is created.' : 'any password works; "wrong" fails.'} Nothing is sent anywhere.
+            Simulated: {prompt.kind === 'new-password' ? 'nothing is created.' : prompt.kind === 'code' ? 'any 6 digits work.' : 'any password works; "wrong" fails.'} Nothing is sent anywhere.
           </p>
         )}
         <div className="dialog-actions">
@@ -771,7 +809,7 @@ function PromptDialog({ prompt, simulated }: { prompt: Prompt; simulated: boolea
             Cancel
           </button>
           <button type="submit" className="primary" data-testid="password-ok">
-            {prompt.kind === 'admin-login' ? 'Unlock' : 'OK'}
+            {prompt.kind === 'admin-login' ? 'Unlock' : prompt.kind === 'apple-id' ? 'Sign in' : prompt.kind === 'code' ? 'Verify' : 'OK'}
           </button>
         </div>
       </form>

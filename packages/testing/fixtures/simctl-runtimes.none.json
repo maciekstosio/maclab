@@ -1,0 +1,8 @@
+{
+  "cmd": "/usr/bin/xcrun simctl list runtimes --json",
+  "code": 0,
+  "stdout": "{\n  \"runtimes\": []\n}",
+  "stderr": "",
+  "source": "synthetic",
+  "note": "Xcode without any simulator runtime."
+}

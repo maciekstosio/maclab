@@ -31,6 +31,13 @@ export const PATHS = {
   pgrep: '/usr/bin/pgrep',
   open: '/usr/bin/open',
   homebrewPrefix: '/opt/homebrew',
+  xcodes: '/opt/homebrew/bin/xcodes',
+  xcrun: '/usr/bin/xcrun',
+  xcodebuild: '/usr/bin/xcodebuild',
+  mdfind: '/usr/bin/mdfind',
+  script: '/usr/bin/script',
+  /** The android-commandlinetools cask's tools (sdkmanager, avdmanager in bin/). */
+  androidCmdlineTools: '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest',
   /** macOS Software Update's own preferences (pending updates, automatic installs). */
   softwareUpdatePrefs: '/Library/Preferences/com.apple.SoftwareUpdate',
 } as const;
@@ -141,6 +148,10 @@ export function isReadOnlyCommand(cmd: string, args: string[], home: string): bo
       );
     case PATHS.fdesetup:
       return a === 'status';
+    case PATHS.xcrun:
+      return a === 'simctl list runtimes --json';
+    case PATHS.mdfind:
+      return a === 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"';
     case PATHS.xcodeSelect:
       return a === '-p';
     // `outdated` changes nothing installed; brew may refresh its package index cache, mise its version cache.

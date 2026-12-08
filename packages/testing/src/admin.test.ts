@@ -93,3 +93,30 @@ describe('secrets and a known password (account creation)', () => {
     for (const a of c.args) expect(a).not.toContain('pass');
   });
 });
+
+describe('answers mid-run (the two-factor code)', () => {
+  /** "Runs" the script: prints a line, then waits for the answer file like the script's poll loop. */
+  class Asking extends NodeSystem {
+    got: { text: string; mode: number } | null = null;
+    override async exec(_cmd: string, args: string[], opts?: ExecOptions, stdin?: string) {
+      const file = /quoted form of "([^"]+)"/.exec(stdin ?? '')?.[1] ?? args.find((a) => a.endsWith('.sh'))!;
+      const dir = /MACLAB_SECRETS='([^']+)'/.exec(readFileSync(file, 'utf8'))![1]!;
+      opts?.onLine?.('Signing in…');
+      opts?.onLine?.('Two-factor authentication is enabled for this account.');
+      for (let i = 0; i < 100 && !existsSync(`${dir}/code`); i++) await new Promise((r) => setTimeout(r, 10));
+      this.got = { text: readFileSync(`${dir}/code`, 'utf8'), mode: statSync(`${dir}/code`).mode & 0o777 };
+      return { code: 0, stdout: '', stderr: '' };
+    }
+  }
+
+  test('the matching line asks once; the answer lands in a 0600 file the script reads; nothing on a command line', async () => {
+    const sys = new Asking({ admin: 'sudo' });
+    let asked = 0;
+    await sys.execAsAdmin('true', {
+      password: 'x',
+      answers: [{ file: 'code', when: /two-factor/i, ask: async () => (asked++, '123456') }],
+    });
+    expect(asked).toBe(1);
+    expect(sys.got).toEqual({ text: '123456', mode: 0o600 });
+  });
+});

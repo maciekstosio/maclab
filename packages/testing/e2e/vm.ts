@@ -9,6 +9,7 @@
 //                                        # screen recording of the VM window → results/<run>/recording.mov
 //   bun run e2e -- --agent self          # single-user flow (no agent account); default: create "agent"
 //   bun run e2e -- --keep                # leave the VM running to poke at (tart list / tart delete)
+//   bun run e2e -- --android             # also install Java and the Android SDK for real (a few GB, ~10 min)
 //   bun run e2e -- --image <tart image>  # default: ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.2
 //
 // Needs `tart` (https://github.com/openai/tart). The vanilla images log in
@@ -27,6 +28,8 @@ const runner = arg('runner', 'orca')!;
 const user = arg('user', 'admin')!;
 const password = arg('password', 'admin')!;
 const keep = process.argv.includes('--keep');
+/** Also install Java and the Android SDK for real as the admin (a few GB, ~10 minutes). */
+const android = process.argv.includes('--android');
 const agentChoice = arg('agent', 'create')!;
 const agentPassword = 'agent-pass-1';
 const record = process.argv.includes('--record');
@@ -162,7 +165,7 @@ async function main() {
     }
 
     await sshLive('./maclab-capture --label vm-fresh --out ~/fixtures-fresh');
-    let code = await sshLive(`./maclab-e2e --i-am-a-vm --runner ${runner} --agent ${agentChoice} --agent-password ${agentPassword} --password '${password}' --out ~/report.json`);
+    let code = await sshLive(`./maclab-e2e --i-am-a-vm --runner ${runner} --agent ${agentChoice} --agent-password ${agentPassword} --password '${password}'${android ? ' --android' : ''} --out ~/report.json`);
     await sshLive('./maclab-capture --label vm-done --out ~/fixtures-done');
 
     if (agentChoice === 'create') {
