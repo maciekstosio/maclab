@@ -38,6 +38,16 @@ export const PATHS = {
   script: '/usr/bin/script',
   /** The android-commandlinetools cask's tools (sdkmanager, avdmanager in bin/). */
   androidCmdlineTools: '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest',
+  /** The shared Android SDK: an administrator installs into it, every account uses it. */
+  androidSdk: '/opt/android-sdk',
+  /** Where `mise install --system` puts tools every account sees. */
+  miseSystemInstalls: '/usr/local/share/mise/installs',
+  /** Shims for those tools (`mise reshim --system`), first on everyone's PATH via /etc/paths. */
+  miseSystemShims: '/usr/local/share/mise/shims',
+  /** The system mise config: the shared tools' versions, every account's defaults. */
+  miseSystemConfig: '/etc/mise/config.toml',
+  /** The PATH every login shell starts from (path_helper). */
+  etcPaths: '/etc/paths',
   /** macOS Software Update's own preferences (pending updates, automatic installs). */
   softwareUpdatePrefs: '/Library/Preferences/com.apple.SoftwareUpdate',
 } as const;
@@ -60,6 +70,38 @@ export function accountNameError(name: string, me: string): string | null {
   if (name === me) return "That's your own account: pick a name for a new one";
   return null;
 }
+
+/**
+ * Runs as root (an administrator's password). mise's own state goes in a
+ * private folder, not the admin's home; the tool goes to /usr/local/share/mise
+ * (root-owned, readable by everyone), its version into /etc/mise/config.toml,
+ * and the system shims first on everyone's PATH (/etc/paths, before /usr/bin,
+ * whose python3 and java are macOS stubs).
+ */
+export const MISE_AS_ROOT = 'export HOME=/var/root/.maclab-mise MISE_SYSTEM_PACKAGES_SUDO=false MISE_YES=1\nmkdir -p "$HOME"';
+
+/**
+ * Adds `tool = "version"` under [tools] in /etc/mise/config.toml (created if
+ * missing), unless the tool is already there; the rest of the file is kept.
+ * Not `mise config set --system`: it refuses the untrusted system config, even
+ * with MISE_TRUSTED_CONFIG_PATHS (seen in the VM). Readers need no trust.
+ */
+export function miseSystemConfigScript(tool: string, version: string): string {
+  const f = PATHS.miseSystemConfig;
+  return [
+    `mkdir -p ${f.slice(0, f.lastIndexOf('/'))} && touch ${f}`,
+    `if ! grep -qE '^${tool} *=' ${f}; then`,
+    `  awk -v line='${tool} = "${version}"' '{ print } /^\\[tools\\]/ && !done { print line; done = 1 } END { if (!done) { print "[tools]"; print line } }' ${f} > ${f}.maclab`,
+    `  chmod 644 ${f}.maclab && mv ${f}.maclab ${f}`,
+    'fi',
+  ].join('\n');
+}
+
+export function shimsOnPathScript(): string {
+  const p = PATHS.etcPaths;
+  return `grep -qx '${PATHS.miseSystemShims}' ${p} || { { echo '${PATHS.miseSystemShims}'; cat ${p}; } > ${p}.maclab && chmod 644 ${p}.maclab && mv ${p}.maclab ${p}; }`;
+}
+
 
 export const claudePath = (home: string) => `${home}/.local/bin/claude`;
 

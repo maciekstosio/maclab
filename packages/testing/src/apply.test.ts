@@ -1,6 +1,6 @@
 // What each install would run, recorded instead of executed.
 import { describe, expect, test } from 'bun:test';
-import { ALL_STEPS, Engine, PATHS, latestCltLabel, parseLatestMacYml, type Choices, type StepContext } from '@maclab/core';
+import { ALL_STEPS, Engine, PATHS, androidEmulatorScript, latestCltLabel, parseLatestMacYml, miseSystemConfigScript, shimsOnPathScript, type Choices, type StepContext } from '@maclab/core';
 import { fixture } from './fixtures';
 import { RecordingSystem } from './systems';
 
@@ -395,21 +395,73 @@ describe('updates', () => {
     expect(step.commands!({ preset: null, runner: null, agent: null }, sys, 'admin')).toEqual([`${PATHS.brew} upgrade`]);
   });
 
-  test('mise: mise upgrade, as this user', async () => {
-    const sys = new RecordingSystem(() => ok);
+  test('mise: your own tools by name, as you; the shared ones as root, then their shims', async () => {
+    const outdated = fixture('mise-outdated.shared');
+    const sys = new RecordingSystem((cmd, args) => (cmd === PATHS.mise && args[0] === 'outdated' ? { code: 0, stdout: outdated.stdout, stderr: '' } : ok));
     await apply('update.mise', sys, undefined, { role: 'standard' });
-    expect(sys.calls).toEqual([`${PATHS.mise} upgrade`]);
+    expect(sys.calls).toEqual([`${PATHS.mise} outdated --json`, `${PATHS.mise} upgrade rust`]);
+    const shared = new RecordingSystem(() => ok);
+    await apply('update.mise-shared', shared);
+    expect(shared.calls).toHaveLength(1);
+    const script = shared.calls[0]!.slice('(admin) '.length);
+    expect(script).toContain('export HOME=/var/root/.maclab-mise');
+    expect(script).toContain(`${PATHS.mise} upgrade\n${PATHS.mise} reshim --system`);
+    expect(Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) }).exitCode).toBe(0);
+  });
+
+  test('mise: nothing of your own outdated, nothing runs', async () => {
+    const sys = new RecordingSystem((cmd) => (cmd === PATHS.mise ? { code: 0, stdout: '{}', stderr: '' } : ok));
+    await apply('update.mise', sys);
+    expect(sys.calls).toEqual([`${PATHS.mise} outdated --json`]);
   });
 
 });
 
 describe('packages', () => {
-  test('mise items: `mise use -g` for this account, no admin', async () => {
+  test('shared mise items: one root script (system install, system config, shims first on PATH)', async () => {
     const sys = new RecordingSystem(() => ok);
     await apply('pkg.node', sys, undefined, { role: 'standard' });
-    await apply('pkg.java', sys);
-    await apply('pkg.rust', sys);
-    expect(sys.calls).toEqual([`${PATHS.mise} use -g node@lts`, `${PATHS.mise} use -g java@zulu-17`, `${PATHS.mise} use -g rust@stable`]);
+    expect(sys.calls).toHaveLength(1);
+    const script = sys.calls[0]!.slice('(admin) '.length);
+    for (const part of [
+      'export HOME=/var/root/.maclab-mise MISE_SYSTEM_PACKAGES_SUDO=false MISE_YES=1',
+      `${PATHS.mise} install --system node@lts`,
+      `awk -v line='node = "lts"'`,
+      `${PATHS.mise} reshim --system`,
+      `grep -qx '/usr/local/share/mise/shims' /etc/paths || { { echo '/usr/local/share/mise/shims'; cat /etc/paths; } > /etc/paths.maclab`,
+    ])
+      expect(script).toContain(part);
+    expect(Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) }).exitCode).toBe(0);
+  });
+
+  test('the /etc/paths edit: shims first, once, the rest kept', () => {
+    const dir = Bun.spawnSync(['/usr/bin/mktemp', '-d']).stdout.toString().trim();
+    const paths = `${dir}/paths`;
+    Bun.spawnSync(['/bin/sh', '-c', `printf '/usr/local/bin\n/usr/bin\n/bin\n' > ${paths}`]);
+    const script = shimsOnPathScript().replaceAll('/etc/paths', paths);
+    for (let i = 0; i < 2; i++) expect(Bun.spawnSync(['/bin/bash', '-c', script]).exitCode).toBe(0);
+    expect(require('node:fs').readFileSync(paths, 'utf8')).toBe('/usr/local/share/mise/shims\n/usr/local/bin\n/usr/bin\n/bin\n');
+  });
+
+  test('the system config edit: under [tools], once per tool, other tables kept', () => {
+    const dir = Bun.spawnSync(['/usr/bin/mktemp', '-d']).stdout.toString().trim();
+    const cfg = `${dir}/mise/config.toml`;
+    const run = (tool: string, version: string) => Bun.spawnSync(['/bin/bash', '-c', miseSystemConfigScript(tool, version).replaceAll('/etc/mise', `${dir}/mise`)]).exitCode;
+    const read = () => require('node:fs').readFileSync(cfg, 'utf8');
+    expect(run('node', 'lts')).toBe(0);
+    expect(read()).toBe('[tools]\nnode = "lts"\n');
+    expect(run('uv', 'latest')).toBe(0);
+    expect(run('node', '22')).toBe(0);
+    expect(read()).toBe('[tools]\nuv = "latest"\nnode = "lts"\n');
+    require('node:fs').writeFileSync(cfg, '[settings]\nexperimental = true\n\n[tools]\npython = "3.13"\n\n[env]\nFOO = "1"\n');
+    expect(run('java', 'zulu-17')).toBe(0);
+    expect(read()).toBe('[settings]\nexperimental = true\n\n[tools]\njava = "zulu-17"\npython = "3.13"\n\n[env]\nFOO = "1"\n');
+  });
+
+  test('Rust: `mise use -g` for this account, no admin', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('pkg.rust', sys, undefined, { role: 'standard' });
+    expect(sys.calls).toEqual([`${PATHS.mise} use -g rust@stable`]);
   });
 
   test('Homebrew items: brew install for an admin; as Homebrew\'s owner for a standard user', async () => {
@@ -467,25 +519,43 @@ describe('mobile packages', () => {
     expect(sys.calls).toEqual([`(admin) ${PATHS.xcodebuild} -downloadPlatform iOS`, `${PATHS.brew} install --cask android-commandlinetools`]);
   });
 
-  test('Android SDK: a per-user script (newest platform, licenses, image, AVD, ANDROID_HOME) that bash accepts', async () => {
+  test('Android SDK: one root script into /opt/android-sdk (newest platform, licenses, image, PATH) that bash accepts', async () => {
     const sys = new RecordingSystem(() => ok);
     await apply('pkg.android-sdk', sys, undefined, { role: 'standard' });
-    const write = sys.calls.find((c) => c.startsWith('write '))!;
-    const file = write.slice('write '.length);
-    expect(sys.calls).toContain(`${PATHS.bash} ${file}`);
-    expect(sys.calls.some((c) => c.startsWith('(admin)'))).toBe(false);
-    const script = (await sys.readFile(file))!;
-    for (const part of ['sm --licenses', `${PATHS.mise} where java`, 'grep -oE \'platforms;android-[0-9]+ \'', 'google_apis;arm64-v8a', '"cmdline-tools;latest"', '"$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n maclab', 'export ANDROID_HOME='])
+    expect(sys.calls).toHaveLength(1);
+    const script = sys.calls[0]!.slice('(admin) '.length);
+    for (const part of ['SDK=/opt/android-sdk', 'sm --licenses', `${PATHS.mise} where java`, 'export HOME=/var/root/.maclab-mise', 'grep -oE \'platforms;android-[0-9]+ \'', 'google_apis;arm64-v8a', '"cmdline-tools;latest"', 'chmod -R a+rX "$SDK"', '/etc/paths.d/android-sdk'])
       expect(script).toContain(part);
+    expect(script).not.toContain('avdmanager');
     // Syntax only (bash -n runs nothing).
     const check = Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) });
     expect(check.stderr.toString()).toBe('');
     expect(check.exitCode).toBe(0);
   });
 
+  test('Android virtual device: a per-user script (the shared image, AVD, ANDROID_HOME), no admin', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('pkg.android-emulator', sys, undefined, { role: 'standard' });
+    const file = sys.calls.find((c) => c.startsWith('write '))!.slice('write '.length);
+    expect(sys.calls).toContain(`${PATHS.bash} ${file}`);
+    expect(sys.calls.some((c) => c.startsWith('(admin)'))).toBe(false);
+    const script = (await sys.readFile(file))!;
+    for (const part of ['SDK=/opt/android-sdk', '"$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n maclab', 'export ANDROID_HOME=/opt/android-sdk'])
+      expect(script).toContain(part);
+    expect(Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) }).exitCode).toBe(0);
+  });
+
+  test('Android virtual device: the image path becomes the package id avdmanager wants', () => {
+    const line = androidEmulatorScript().split('\n').find((l) => l.includes('create avd'))!;
+    const key = /-k "(.*)"$/.exec(line)![1]!;
+    const r = Bun.spawnSync(['/bin/bash', '-c', `image=system-images/android-36/google_apis/arm64-v8a/; printf '%s' "${key}"`]);
+    expect(r.stdout.toString()).toBe('system-images;android-36;google_apis;arm64-v8a');
+  });
+
   test('Android SDK: a failure reports sdkmanager\'s own error line (seen in the VM), not the "null" after it', async () => {
     const out = 'Loading local repository...\nError: Package path is not valid. Valid system image paths are:\nnull\n';
-    const sys = new RecordingSystem((cmd) => (cmd === PATHS.bash ? { code: 1, stdout: out, stderr: '' } : ok));
+    const sys = new RecordingSystem(() => ok);
+    sys.adminResult = { code: 1, stdout: out, stderr: '' };
     await expect(apply('pkg.android-sdk', sys)).rejects.toThrow('Error: Package path is not valid. Valid system image paths are:');
   });
 });
