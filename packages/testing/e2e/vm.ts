@@ -3,6 +3,7 @@
 // fixtures, then delete the VM. Your own Mac is never touched.
 //
 //   bun run e2e                          # Orca, default image
+//   bun run e2e -- --xcode-auth          # real sudo and AppleScript with fake xcodes, no Apple ID
 //   bun run e2e -- --runner t3code
 //   bun run e2e -- --watch               # show the VM's screen in a window while it runs
 //   bun run e2e -- --record              # --watch + live output in a Terminal inside the VM, and a
@@ -114,8 +115,11 @@ async function startRecording(file: string): Promise<() => Promise<void>> {
 }
 
 async function main() {
+  const auth = process.argv.includes('--xcode-auth');
   const release = process.argv.includes('--release');
-  if (release) must('bun', ['run', 'package']);
+  if (auth && (android || release)) throw Error('Run --xcode-auth separately from --android or --release');
+  if (auth) must('bun', ['build', '--compile', '--target=bun-darwin-arm64', join(root, 'packages/testing/e2e/xcode-auth.ts'), '--outfile', join(build, 'xcode-auth')]);
+  else if (release) must('bun', ['run', 'package']);
   else {
     console.log('Building the guest binaries…');
     for (const [entry, out] of [
@@ -151,6 +155,22 @@ async function main() {
       }
       if (i > 60) throw new Error(`SSH never came up: ${r.stderr.trim()}`);
       await new Promise((r) => setTimeout(r, 3000));
+    }
+
+    if (auth) {
+      scpTo(join(build, 'xcode-auth'), '/tmp/xcode-auth');
+      const runAuth = (command: string) => {
+        const r = sh('/usr/bin/ssh', [...sshOpts, `${user}@${ip}`, command], { env: sshEnv, input: password + '\n' });
+        console.log(r.stdout);
+        if (r.code) throw Error(r.stderr);
+      };
+      if (!/^[a-zA-Z0-9_-]+$/.test(user)) throw Error('Invalid VM username');
+      runAuth(`/tmp/xcode-auth ${user}`);
+      // The vanilla VM has passwordless sudo. A local standard account needs no login password here.
+      runAuth('sudo -n /usr/sbin/sysadminctl -addUser authguest -fullName AuthGuest');
+      runAuth(`sudo -n -H -u authguest /usr/bin/env TMPDIR=/tmp /tmp/xcode-auth ${user} --standard`);
+      console.log('PASS Xcode authentication in Tart');
+      return;
     }
 
     // The guest can be up before its DNS/NAT is: don't run the flow offline.
@@ -227,5 +247,8 @@ async function main() {
 
 main().catch((e) => {
   console.error(e);
-  process.exit(1);
+  process.exitCode = 1;
+}).finally(() => {
+  rmSync(askpass, { force: true });
+  rmSync(agentAskpass, { force: true });
 });

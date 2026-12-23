@@ -30,6 +30,9 @@ A private GitHub release needs authenticated download before offline installatio
 
 - `bun test packages`, `bun run typecheck`, then `bun run package` and
   `bash scripts/test-release.sh` for an isolated install and checksum failure test.
+- `bun run e2e -- --xcode-auth` tests interactive Xcode authentication in Tart
+  for an admin and an unlocked standard account. It uses a fake xcodes and
+  requires no Apple credentials.
 - With Tart and Local Network access, `bun run e2e -- --release` tests the installer
   and packaged test-mode TUI in a fresh VM. Separately, `bun run e2e -- --android`
   exercises real setup in a disposable VM, including the agent account.

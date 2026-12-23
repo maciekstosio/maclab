@@ -599,6 +599,8 @@ export class Engine {
     } catch (e) {
       this.set(step.id, { kind: 'failed', reason: (e as Error).message });
       return;
+    } finally {
+      if (this.prompt?.kind === 'code') this.resolvePrompt(null);
     }
     this.set(step.id, { kind: 'checking' });
     const ok = await this.check(step);

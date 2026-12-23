@@ -36,6 +36,7 @@ export const PATHS = {
   xcodebuild: '/usr/bin/xcodebuild',
   mdfind: '/usr/bin/mdfind',
   script: '/usr/bin/script',
+  stty: '/bin/stty',
   /** The android-commandlinetools cask's tools (sdkmanager, avdmanager in bin/). */
   androidCmdlineTools: '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest',
   /** The shared Android SDK: an administrator installs into it, every account uses it. */

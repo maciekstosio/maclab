@@ -36,17 +36,52 @@ export function xcodesScript(): string {
     's="$MACLAB_SECRETS"',
     'export XCODES_USERNAME="$(cat "$s/apple-id")" XCODES_PASSWORD="$(cat "$s/apple-password")"',
     'rm -f "$s/apple-id" "$s/apple-password"',
-    // Ends the code wait below once xcodes is done, asked or not.
-    'trap \'echo done > "$s/code" 2>/dev/null || true\' EXIT',
-    'code() { i=0; while [ ! -s "$s/code" ] && [ $i -lt 900 ]; do sleep 1; i=$((i+1)); done; cat "$s/code" 2>/dev/null; echo; }',
-    `${PATHS.script} -q /dev/null ${PATHS.xcodes} install --latest --select --experimental-unxip --empty-trash < <(code)`,
+    // Keep the PTY open while waiting. A terminal interrupt alone can be
+    // ignored, so the shell that owns xcodes also stops it on cancellation.
+    'trap \'touch "$s/done"\' EXIT',
+    'code() {',
+    '  while [ -d "$s" ] && [ ! -f "$s/done" ] && [ ! -s "$s/code" ]; do sleep 0.2; done',
+    '  if [ -s "$s/code" ] && [ "$(cat "$s/code")" != cancel ]; then cat "$s/code"; echo; fi',
+    '}',
+    'export MACLAB_SECRETS',
+    'status=0',
+    `${PATHS.script} -q /dev/null ${PATHS.bash} -c '`,
+    `  ${PATHS.stty} -echo || exit 1`,
+    '  exec 3<&0',
+    '  "$@" <&3 & pid=$!',
+    '  while kill -0 "$pid" 2>/dev/null; do',
+    '    if [ ! -d "$MACLAB_SECRETS" ] || [ -s "$MACLAB_SECRETS/code" ]; then',
+    '      if [ ! -d "$MACLAB_SECRETS" ] || [ "$(cat "$MACLAB_SECRETS/code")" = cancel ]; then',
+    '        kill -TERM "$pid" 2>/dev/null; sleep 0.2; kill -KILL "$pid" 2>/dev/null',
+    '      fi',
+    '      break',
+    '    fi',
+    '    sleep 0.2',
+    '  done',
+    '  wait "$pid"',
+    `' maclab ${PATHS.xcodes} install --latest --select --experimental-unxip --empty-trash < <(code) || status=$?`,
+    'if [ -f "$s/code" ] && [ "$(cat "$s/code")" = cancel ]; then echo "Two-factor authentication cancelled or timed out" >&2; exit 1; fi',
+    '[ "$status" = 0 ] || exit "$status"',
     `${PATHS.xcodebuild} -license accept`,
     `${PATHS.xcodebuild} -runFirstLaunch`,
   ].join('\n');
 }
 
-/** xcodes' lines when Apple asks for the two-factor code. */
-export const TWO_FACTOR = /two-factor|digit code|verification code/i;
+/** xcodes' prompt for the two-factor code itself (not its "two-factor is enabled" line: a phone-number question can follow that). */
+export const TWO_FACTOR = /digit code|verification code/i;
+
+/** Questions xcodes asks that maclab can't answer: it would wait for hours, so maclab stops it and says why. */
+export const SIGN_IN_DEAD_ENDS: { when: RegExp; reason: string }[] = [
+  { when: /entering your password again|^Apple ID( Password.*)?:/i, reason: 'Apple refused this Apple ID or password. Try again.' },
+  {
+    when: /federated authentication|paste the URL here/i,
+    reason: "This Apple ID signs in through your organization's website, which maclab can't do. Use another Apple ID, or install Xcode yourself.",
+  },
+  {
+    when: /trusted phone numbers:|select a trusted phone number/i,
+    reason: "Apple wants you to pick a phone number for the code, which maclab can't do. Sign in to this Apple ID on another Apple device first, or install Xcode yourself.",
+  },
+];
 
 /** `xcrun simctl list runtimes --json`: the newest available iOS runtime's name. */
 export function newestIosRuntime(json: string): string | null {
@@ -175,14 +210,20 @@ export const mobileSteps: StepDef[] = [
       if (id === null) throw new Error('Cancelled at the Apple ID prompt');
       ctx.progress('downloading');
       ctx.log('xcodes signs in with your Apple ID, then downloads and installs the latest Xcode (this takes a while).');
+      let deadEnd: string | null = null;
       const r = await ctx.sys.execAsAdmin(xcodesScript(), {
         reason: 'install Xcode',
         secrets: { 'apple-id': id.name, 'apple-password': id.password },
-        answers: [{ file: 'code', when: TWO_FACTOR, ask: () => ctx.askCode!('finish signing in to Apple') }],
+        answers: [
+          // null reaches the script as "cancel", which stops xcodes.
+          ...SIGN_IN_DEAD_ENDS.map((d) => ({ file: 'code', when: d.when, ask: async () => ((deadEnd = d.reason), null) })),
+          { file: 'code', when: TWO_FACTOR, ask: () => ctx.askCode!('finish signing in to Apple') },
+        ],
         onLine: (l) => ctx.log(l),
         timeoutMs: 3 * 60 * 60_000,
       });
-      if (r.code !== 0) throw new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'xcodes failed');
+      if (deadEnd) throw new Error(deadEnd);
+      if (r.code !== 0) throw new Error(lastLine(r.stdout) || lastLine(r.stderr) || 'xcodes failed');
     },
   },
   {

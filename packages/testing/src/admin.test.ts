@@ -1,7 +1,7 @@
 // NodeSystem's admin modes, without running anything: exec is replaced, so we
 // see exactly what would reach osascript / sudo (argv is what `ps` shows).
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { NodeSystem } from '@maclab/system-node';
 import type { ExecOptions } from '@maclab/core';
@@ -101,10 +101,14 @@ describe('answers mid-run (the two-factor code)', () => {
     override async exec(_cmd: string, args: string[], opts?: ExecOptions, stdin?: string) {
       const file = /quoted form of "([^"]+)"/.exec(stdin ?? '')?.[1] ?? args.find((a) => a.endsWith('.sh'))!;
       const dir = /MACLAB_SECRETS='([^']+)'/.exec(readFileSync(file, 'utf8'))![1]!;
-      opts?.onLine?.('Signing in…');
-      opts?.onLine?.('Two-factor authentication is enabled for this account.');
+      const output = `${dir}/../output`;
+      expect(statSync(output).mode & 0o777).toBe(0o600);
+      appendFileSync(output, 'Signing in…\rTwo-fac');
+      await this.sleep(150);
+      appendFileSync(output, 'tor authentication: ');
       for (let i = 0; i < 100 && !existsSync(`${dir}/code`); i++) await new Promise((r) => setTimeout(r, 10));
       this.got = { text: readFileSync(`${dir}/code`, 'utf8'), mode: statSync(`${dir}/code`).mode & 0o777 };
+      appendFileSync(output, '\nTwo-factor authentication complete.\n');
       return { code: 0, stdout: '', stderr: '' };
     }
   }
@@ -112,10 +116,14 @@ describe('answers mid-run (the two-factor code)', () => {
   test('the matching line asks once; the answer lands in a 0600 file the script reads; nothing on a command line', async () => {
     const sys = new Asking({ admin: 'sudo' });
     let asked = 0;
-    await sys.execAsAdmin('true', {
+    const logs: string[] = [];
+    const result = await sys.execAsAdmin('true', {
+      onLine: (line) => logs.push(line),
       password: 'x',
       answers: [{ file: 'code', when: /two-factor/i, ask: async () => (asked++, '123456') }],
     });
+    expect(logs.slice(1)).toEqual(['Signing in…', 'Two-factor authentication: ', 'Two-factor authentication complete.']);
+    expect(result.stdout).toContain('Two-factor authentication: ');
     expect(asked).toBe(1);
     expect(sys.got).toEqual({ text: '123456', mode: 0o600 });
   });
