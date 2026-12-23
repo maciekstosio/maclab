@@ -402,14 +402,16 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 ## 6. Distribution
 
 - `bun run package` builds an ad hoc signed arm64 app using electron-builder.
+  With `MACLAB_NOTARY_PROFILE` it is signed with Developer ID (hardened runtime,
+  only the JIT entitlement), notarized and stapled.
   The bundled Node entry point stays outside ASAR for ELECTRON_RUN_AS_NODE.
 - `install.sh` checks SHA-256 and the app signature before replacing maclab.
   Use `MACLAB_RELEASE_DIR` for private builds. Otherwise it downloads the latest
   release from maciekstosio/maclab. See README.md for the offline procedure.
 - Install to /Applications when writable or ~/Applications otherwise.
   ~/.local/bin/maclab starts the TUI and `maclab gui` opens the desktop app.
-- A version tag builds and tests the archive before publishing. Developer ID
-  signing and notarization remain the final distribution step.
+- CI builds and tests an ad hoc package. Releases are made on a Mac that has the
+  certificate (README), so no signing key or Apple login is stored on GitHub.
 
 ## 7. Testing
 
