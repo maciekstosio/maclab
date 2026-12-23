@@ -114,14 +114,17 @@ async function startRecording(file: string): Promise<() => Promise<void>> {
 }
 
 async function main() {
-  console.log('Building the guest binaries…');
-  for (const [entry, out] of [
-    ['packages/testing/e2e/guest.ts', 'maclab-e2e'],
-    ['packages/testing/scripts/capture.ts', 'maclab-capture'],
-  ]) {
-    must('bun', ['build', '--compile', '--target=bun-darwin-arm64', join(root, entry!), '--outfile', join(build, out!)], { quiet: true });
+  const release = process.argv.includes('--release');
+  if (release) must('bun', ['run', 'package']);
+  else {
+    console.log('Building the guest binaries…');
+    for (const [entry, out] of [
+      ['packages/testing/e2e/guest.ts', 'maclab-e2e'],
+      ['packages/testing/scripts/capture.ts', 'maclab-capture'],
+    ]) {
+      must('bun', ['build', '--compile', '--target=bun-darwin-arm64', join(root, entry!), '--outfile', join(build, out!)], { quiet: true });
+    }
   }
-
   must(tart, ['clone', image, vm]);
   const run = spawn(tart, ['run', ...(watch ? [] : ['--no-graphics']), vm], { stdio: 'ignore', detached: true });
   run.unref();
@@ -152,6 +155,15 @@ async function main() {
       await new Promise((r) => setTimeout(r, 3000));
     }
 
+    if (release) {
+      const dir = join(root, 'apps/desktop/release');
+      const archive = readFileSync(join(dir, 'SHA256SUMS'), 'utf8').trim().split(/\s+/)[1]!;
+      for (const file of ['install.sh', 'SHA256SUMS', archive]) scpTo(join(dir, file), file);
+      const result = ssh('MACLAB_RELEASE_DIR="$HOME" sh install.sh && ~/.local/bin/maclab --test --screen essentials --print');
+      if (result.code || !result.stdout.includes('Xcode Command Line Tools')) throw new Error(result.stderr || result.stdout);
+      console.log(result.stdout, 'PASS release installer and packaged TUI');
+      return;
+    }
     scpTo(join(build, 'maclab-e2e'), 'maclab-e2e');
     scpTo(join(build, 'maclab-capture'), 'maclab-capture');
 

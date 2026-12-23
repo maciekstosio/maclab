@@ -32,7 +32,7 @@ export async function tailscaleStatus(ctx: StepContext): Promise<TailscaleStatus
       ip: j.Self?.TailscaleIPs?.find((a) => a.startsWith('100.')) ?? null,
     };
   } catch {
-    return { running: false, state: r.code === 127 ? 'NotInstalled' : 'Stopped', name: null, ip: null };
+    return { running: false, state: 'Unavailable', name: null, ip: null };
   }
 }
 
@@ -55,10 +55,11 @@ export const guidedSteps: StepDef[] = [
     dependsOn: ['tool.tailscale'],
     guide: {
       instructions: [
-        'Open Tailscale (it appears in the menu bar).',
-        'Allow its network extension when macOS asks (System Settings → General → Login Items & Extensions).',
-        'Sign in to your tailnet in the browser window it opens.',
-        'Recommended: in the Tailscale admin console, disable key expiry for this machine.',
+        'Open Tailscale. Look for its icon in the menu bar.',
+        'For the network extension, click Open System Settings. In General → Login Items & Extensions → Network Extensions, enable Tailscale.',
+        'When asked to add VPN configurations, click Allow.',
+        'You can dismiss the App Background Activity notification. Leave Tailscale enabled.',
+        'Sign in from the menu bar and finish in your browser.',
       ],
       openApp: 'Tailscale',
       openLabel: 'Open Tailscale',
@@ -67,6 +68,7 @@ export const guidedSteps: StepDef[] = [
       const s = await tailscaleStatus(ctx);
       if (s.running) return { ok: true, detail: `Connected as ${s.name ?? 'this Mac'} (${s.ip ?? 'no IPv4'})` };
       const words: Record<string, string> = {
+        Unavailable: 'Status unavailable. Check Tailscale in the Mac menu bar, especially over SSH.',
         NeedsLogin: 'Waiting for you to sign in',
         NeedsMachineAuth: 'Waiting for admin approval in the tailnet',
         Stopped: 'Tailscale is not running',
