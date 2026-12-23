@@ -1,3 +1,5 @@
+# Builds and tests an ad hoc signed package. Releases are signed, notarized and
+# published from a Mac that has the Developer ID certificate (README).
 name: Package maclab
 on:
   push:
@@ -31,16 +33,3 @@ jobs:
             apps/desktop/release/*.zip
             apps/desktop/release/SHA256SUMS
             apps/desktop/release/install.sh
-  release:
-    if: github.ref_type == 'tag'
-    needs: package
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: maclab-arm64
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.zip SHA256SUMS install.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
