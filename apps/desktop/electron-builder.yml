@@ -1,0 +1,15 @@
+appId: com.maciekstosio.maclab
+productName: maclab
+asar: false
+npmRebuild: false
+directories:
+  app: dist/bundle
+  output: release
+mac:
+  target: dir
+  identity: null
+  minimumSystemVersion: "26.0.0"
+files:
+  - dist/**/*
+  - assets/**/*
+  - "!node_modules/**/*"

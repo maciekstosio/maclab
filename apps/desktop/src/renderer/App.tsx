@@ -262,7 +262,7 @@ function Info({ text, label }: { text: string; label: string }) {
 function Steps({ v }: { v: ViewState }) {
   const [open, setOpen] = useState<string | null>(null);
   const [cmds, setCmds] = useState(false);
-  useEffect(() => setOpen(null), [v.screen]);
+  useEffect(() => setOpen(v.screen === 'tailscale' ? 'tailscale.connected' : null), [v.screen]);
   // Expand a step automatically when it starts running or fails.
   const active = v.steps.find((s) => s.status.kind === 'running' || s.status.kind === 'failed');
   useEffect(() => {
@@ -422,7 +422,7 @@ function StepRow({ s, dashboard, open, cmds, busy, onToggle }: { s: StepView; da
                   <li key={i}>{l}</li>
                 ))}
               </ol>
-              <div className="media">{s.guide.media ? <img src={s.guide.media} alt="" /> : <span>Screen recording coming soon</span>}</div>
+              {s.guide.media && <div className="media"><img src={s.guide.media} alt="" /></div>}
             </>
           )}
           {cmds && s.commands.length > 0 && (
@@ -667,7 +667,7 @@ function Connect({ v }: { v: ViewState }) {
         <div>
           <p className="muted">This Mac on your tailnet</p>
           <p className="big" data-testid="ts-name">
-            {v.connect.tailscaleName ?? 'Tailscale not connected'}
+            {v.connect.tailscaleName ?? 'Tailscale address unavailable'}
           </p>
           <p className="mono">{v.connect.tailscaleIp ?? '—'}</p>
         </div>

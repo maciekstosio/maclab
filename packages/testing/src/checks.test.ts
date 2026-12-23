@@ -122,6 +122,9 @@ describe('essentials checks', () => {
 
 describe('guided and account checks', () => {
   test('Tailscale connected / needs login / not installed', async () => {
+    const ssh = await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.vm-done' }, [PATHS.tailscaleApp]));
+    expect(ssh.ok).toBe(false);
+    expect(ssh.detail).toContain('Status unavailable');
     const running = await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.running' }, [PATHS.tailscaleApp]));
     expect(running).toEqual({ ok: true, detail: 'Connected as mac-mini.tailnet-0000.ts.net (100.64.0.1)' });
     expect(await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.needslogin' }, [PATHS.tailscaleApp]))).toEqual({

@@ -555,7 +555,7 @@ function Connect({ v }: { v: ViewState }) {
     <Box flexDirection="column" marginTop={1}>
       <Box borderStyle="round" borderColor="green" paddingX={1} flexDirection="column">
         <Text>
-          This Mac on your tailnet: <Text bold>{v.connect.tailscaleName ?? '(Tailscale not connected)'}</Text>
+          This Mac on your tailnet: <Text bold>{v.connect.tailscaleName ?? '(Tailscale address unavailable)'}</Text>
         </Text>
         <Text>
           Address: <Text bold>{v.connect.tailscaleIp ?? '—'}</Text>

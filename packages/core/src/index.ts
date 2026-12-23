@@ -75,25 +75,28 @@ export const CONNECT_GUIDE: Record<import('./types').RunnerId, { phone: string[]
   orca: {
     appStore: 'https://apps.apple.com/us/app/orca-ide/id6766130217',
     phone: [
-      'Install Orca on your phone (scan the QR code or search "Orca IDE").',
-      'On this Mac, open Orca → account menu → Pair. Codes expire after 10 minutes.',
-      'Choose Orca Relay (works anywhere), or this Mac\'s Tailscale address for a direct connection.',
-      'In the phone app, tap Pair and enter the code.',
+      'Install Orca on your phone (search for "Orca IDE").',
+      'Open pairing from the Orca account menu. Sign in for Orca Relay, or choose this Mac’s Tailscale address with both devices on the same tailnet.',
+      'On your phone, tap Pair and paste the private code. Keep Orca running on this Mac.',
     ],
     laptop: [
-      'On this Mac: Orca → Settings → Remote Orca Servers → Share → Another device.',
-      'Pick the Tailscale address (100.x.y.z) and create the link.',
-      'On your laptop: Orca → Settings → Remote Orca Servers → Add server, paste the link.',
+      'Connect both computers to the same tailnet. On this Mac, open Orca → Settings → Remote Orca Servers.',
+      'Under This computer, click Share (or Manage). Choose Another device and the Tailscale address. Create a private link.',
+      'On your laptop, open Remote Orca Servers → Add server and paste the link.',
     ],
   },
   t3code: {
-    appStore: 'https://t3.codes',
+    appStore: 'https://app.t3.codes',
     phone: [
-      'On this Mac, open T3 Code and start pairing from its settings.',
-      'Open the pairing link or code on your phone (T3 Code works in the phone\'s browser).',
-      'Use this Mac\'s Tailscale name as the address so it works away from home.',
+      'On this Mac, open T3 Code → Settings → Sharing & access. Sign in and enable T3 Connect.',
+      'On your phone, open app.t3.codes. Sign in with the same account and select this Mac.',
+      'Approve the device if prompted. Keep a T3 Code window open on this Mac.',
     ],
-    laptop: ['Open T3 Code on your laptop and add this Mac as a remote environment, using its Tailscale name.'],
+    laptop: [
+      'Sign in to T3 Connect on the laptop. Find this Mac in Settings → Environments.',
+      'For a direct connection, join the same tailnet. On this Mac, enable Sharing & access → Network access. After restart, create a one-time link using the Tailscale address.',
+      'Open the private link on your laptop in T3 Code.',
+    ],
   },
 };
 export { parseCli, choiceIntents, CLI_HELP, type CliOptions } from './cli';

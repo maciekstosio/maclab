@@ -139,15 +139,11 @@ the Mobile package (milestone 1).
 Why: "Tailscale gives this Mac a private address reachable from your phone
 anywhere, without opening ports."
 
-Sub-items, each with status + **Open** button + **Refresh** (also auto-polled
-every 3 s while the screen is visible):
-1. Open Tailscale and allow its system/network extension.
-2. Sign in to your tailnet.
-3. (Recommended) Disable key expiry for this machine in the admin console
-   (link).
-
-Check: `tailscale status --json` → `BackendState == "Running"`; show the
-machine's MagicDNS name and `100.x` IP once connected.
+The guide opens automatically. Approve the network extension, allow VPN
+configurations, dismiss the background notification and sign in. The check
+polls `tailscale status --json` for a Running backend and shows MagicDNS and IPv4.
+When the CLI gives no readable status (including exit 128 over SSH), report
+that status is unavailable and direct the user to the Mac menu bar.
 
 ### 3.4 Guided: Remote access
 
@@ -235,12 +231,13 @@ Runner-specific guided screen. Always shows the Mac's Tailscale name and IP.
 **Orca**
 - Phone: QR code to the Orca mobile app → in Orca on this Mac open the account
   menu → **Pair** → choose Relay (or this Mac's Tailscale address) → enter the
-  code on the phone. Codes expire after 10 minutes, so maclab can't pre-make one.
+  code on the phone. Keep the pairing code private. Relay requires sign-in.
 - Laptop (optional): Settings → Remote Orca Servers → Share → Another device →
   pick the `100.x` address → copy the access link.
 
-**T3 Code** — equivalent steps for T3 Code's pairing (to be written from its
-docs during implementation).
+**T3 Code** — enable T3 Connect under Sharing & access. On the phone use
+app.t3.codes with the same account. On a laptop select the environment or
+create a one-time network access link over Tailscale. Keep the host window open.
 
 On the **Secure** preset, a warning: "After a power cut this Mac is
 unreachable until FileVault is unlocked."
@@ -404,12 +401,15 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 
 ## 6. Distribution
 
-- `curl -fsSL <url>/install.sh | sh` → unpacks `maclab.app` into
-  `/Applications` and writes the `maclab` shim into `~/.local/bin`. A
-  curl-downloaded app isn't quarantined, so no notarization needed for MVP.
-- `maclab` → TUI; `maclab gui` / opening the app → GUI.
-- TODO: electron-builder packaging, the shim, install.sh, release workflow.
-- Later: Developer ID signing + notarization for browser downloads; auto-update.
+- `bun run package` builds an ad hoc signed arm64 app using electron-builder.
+  The bundled Node entry point stays outside ASAR for ELECTRON_RUN_AS_NODE.
+- `install.sh` checks SHA-256 and the app signature before replacing maclab.
+  Use `MACLAB_RELEASE_DIR` for private builds. Otherwise it downloads the latest
+  release from maciekstosio/maclab. See README.md for the offline procedure.
+- Install to /Applications when writable or ~/Applications otherwise.
+  ~/.local/bin/maclab starts the TUI and `maclab gui` opens the desktop app.
+- A version tag builds and tests the archive before publishing. Developer ID
+  signing and notarization remain the final distribution step.
 
 ## 7. Testing
 
@@ -482,16 +482,14 @@ Layers, cheapest first (`bun test packages`):
 
 - **M0 — Spike (done):** Exact evaluated and replaced (see §8).
 - **MVP (in progress):** engine, hybrid/test modes, real System, TUI and GUI for all screens — done.
-  Remaining: packaging + shim + install.sh (issue #1);
-  verify T3 Code pairing copy; record guide GIFs.
+  Remaining: verify the packaged VM run and both phones, record guide GIFs.
 - **M1 — Agent account (in progress):** wizard step that creates the standard `agent`
   user; flow split admin / agent; runner per user (`~/Applications`); Unlock
   for admin actions (§11.1). Engine, GUI, TUI and tests done; VM e2e for the
   agent's part and real-Mac verification of sysadminctl + AppleScript
   credentials remain.
 - **M2 — Dashboard (in progress):** Doctor, Updates, menu bar icon, GUI + TUI
-  (§11.2) — engine, both UIs and tests done. Remaining: start at login (needs
-  packaging, issue #1), real-Mac check of the update rows, Xcode (M3).
+  (§11.2) — engine, both UIs and tests done. Remaining: verify packaged login after restart, real-Mac check of the update rows, Xcode (M3).
 - **M3 — Packages (done, one real check left):** built-in groups Mobile / Web /
   Backend / AI, Xcode via xcodes, iOS Simulator, Android SDK (§11.2), shared by
   every account (third part). VM e2e installs Redis, uv, Java and the Android SDK
@@ -503,9 +501,7 @@ Layers, cheapest first (`bun test packages`):
 
 1. Does Orca reuse CLI logins or need its own account add?
 2. Can Orca's "auto-install updates" setting be set without its UI?
-3. T3 Code pairing steps for the connect screen (current copy is a placeholder).
-4. Where `install.sh` and release builds are hosted (GitHub repo name?).
-5. Exact deep link for the FileVault pane on current macOS (falls back to
+3. Exact deep link for the FileVault pane on current macOS (falls back to
    Privacy & Security if the anchor is ignored).
 
 ## 11. After setup: agent account and daily use
@@ -689,7 +685,7 @@ Implemented (M2):
   drawn by `scripts/tray-icon.ts`); click opens the window, right-click: Open /
   Quit; closing the window hides it. Start at login (`setLoginItemSettings`,
   window hidden when opened at login) only for the packaged app in real mode — in
-  dev it is inert until packaging (issue #1).
+  dev it is inert.
 - TUI: `d` Doctor, `p` Updates, `w` wizard; `a` is Fix all on the Doctor.
 
 Deferred:

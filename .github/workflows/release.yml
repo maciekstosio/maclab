@@ -1,0 +1,46 @@
+name: Package maclab
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile
+      - run: bun test packages
+      - run: bun run typecheck
+      - run: |
+          version=0.1.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          bun run package "$version"
+      - run: bash scripts/test-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maclab-arm64
+          path: |
+            apps/desktop/release/*.zip
+            apps/desktop/release/SHA256SUMS
+            apps/desktop/release/install.sh
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: maclab-arm64
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.zip SHA256SUMS install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

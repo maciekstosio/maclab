@@ -1,6 +1,7 @@
 {
   "name": "@maclab/testing",
   "private": true,
+  "sideEffects": false,
   "type": "module",
   "main": "src/index.ts",
   "exports": {

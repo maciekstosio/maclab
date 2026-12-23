@@ -7,7 +7,8 @@
     "build": "bun scripts/build.ts",
     "start": "bun scripts/build.ts && electron .",
     "drive": "bun scripts/drive.ts",
-    "tui": "bun scripts/build.ts && ELECTRON_RUN_AS_NODE=1 electron dist/tui.mjs"
+    "tui": "bun scripts/build.ts && ELECTRON_RUN_AS_NODE=1 electron dist/tui.mjs",
+    "package": "bash scripts/package.sh"
   },
   "dependencies": {
     "@maclab/core": "workspace:*",
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@types/react-dom": "^19.3.0",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "playwright-core": "^1.65.2"
   }
 }
