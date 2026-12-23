@@ -86,8 +86,8 @@ export const AVD_NAME = 'maclab';
 /**
  * Runs as root (an administrator's password): installs the shared Android SDK
  * into /opt/android-sdk (root-owned, readable by everyone): licenses,
- * platform-tools, the emulator, the newest platform and build-tools, and an
- * arm64 system image for that platform. Puts adb and the emulator on everyone's
+ * platform-tools, the emulator, the newest platform and build-tools, and the newest
+ * stable arm64 system image. Puts adb and the emulator on everyone's
  * PATH (/etc/paths.d). Java is the shared one from mise. Virtual devices are
  * per account (pkg.android-emulator). React Native's NDK and CMake versions are
  * left to Gradle, which can't write here: an administrator adds them with sdkmanager.
@@ -103,17 +103,19 @@ export function androidSdkScript(): string {
     'install -d -m 755 "$SDK"',
     'sm() { "$TOOLS/sdkmanager" --sdk_root="$SDK" "$@"; }',
     'yes | sm --licenses >/dev/null || true',
-    'list=$(sm --list 2>/dev/null)',
-    "platform=$(printf '%s\\n' \"$list\" | grep -oE 'platforms;android-[0-9]+ ' | tr -d ' ' | sort -t- -k2 -n | tail -1)",
-    'api=${platform#platforms;android-}',
-    "build=$(printf '%s\\n' \"$list\" | grep -oE 'build-tools;[0-9]+\\.[0-9]+\\.[0-9]+ ' | tr -d ' ' | sort -t';' -k2 -V | tail -1)",
-    "image=$(printf '%s\\n' \"$list\" | grep -oE \"system-images;android-$api;google_apis;arm64-v8a\" | head -1)",
-    '[ -n "$platform" ] && [ -n "$build" ] || { echo "sdkmanager listed no platform or build-tools" >&2; exit 1; }',
-    'echo "Installing $platform, $build${image:+, $image}"',
+    // Android CLI 24 lists slash-separated paths. Both generations accept semicolons on install.
+    'list=$(sm --list)',
+    `ids=$(printf '%s\\n' "$list" | awk '{print $1}' | tr / ';')`,
+    `platform=$(printf '%s\\n' "$ids" | grep -E '^platforms;android-[0-9]+([.][0-9]+)?$' | sort -V | tail -1)`,
+    `build=$(printf '%s\\n' "$ids" | grep -E '^build-tools;[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -1)`,
+    `image=$(printf '%s\\n' "$ids" | grep -E '^system-images;android-[0-9]+([.][0-9]+)?;google_apis;arm64-v8a$' | sort -V | tail -1)`,
+    '[ -n "$platform" ] && [ -n "$build" ] && [ -n "$image" ] || { echo "Error: sdkmanager listed no stable platform, build tools or arm64 image" >&2; exit 1; }',
+    'echo "Installing $platform, $build, $image"',
     // The SDK gets its own cmdline-tools: Homebrew's avdmanager only sees images next to itself.
-    'sm --install "cmdline-tools;latest" platform-tools emulator "$platform" "$build" ${image:+"$image"}',
+    'sm --install "cmdline-tools;latest" platform-tools emulator "$platform" "$build" "$image"',
     'yes | sm --licenses >/dev/null || true',
-    'chmod -R a+rX "$SDK"',
+    // Follow the SDK root if it lives on another volume, never symlinks inside it.
+    'chmod -RH a+rX "$SDK"',
     `printf '%s\\n' "$SDK/platform-tools" "$SDK/emulator" "$SDK/cmdline-tools/latest/bin" > /etc/paths.d/android-sdk`,
     'chmod 644 /etc/paths.d/android-sdk',
   ].join('\n');
