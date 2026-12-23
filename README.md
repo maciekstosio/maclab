@@ -33,6 +33,7 @@ A private GitHub release needs authenticated download before offline installatio
 - With Tart and Local Network access, `bun run e2e -- --release` tests the installer
   and packaged test-mode TUI in a fresh VM. Separately, `bun run e2e -- --android`
   exercises real setup in a disposable VM, including the agent account.
+  Allow an extra 24 GiB for its temporary Android SDK disk.
 - Run the Package maclab workflow manually for a private artifact. A tag such
   as `v0.1.0` publishes the tested files to GitHub Releases. The installer's
   default download URL requires public release assets.

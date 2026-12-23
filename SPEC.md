@@ -444,6 +444,9 @@ Layers, cheapest first (`bun test packages`):
   captures again, copies back `report.json` + fixtures to `e2e/results/`, deletes
   the VM. Tailscale and logins need accounts, so they're only checked as
   "missing". The host app running it needs **Local Network** permission.
+  `--android` attaches a temporary 24 GiB APFS disk for the shared SDK. The
+  stock 50 GB VM runs out of space extracting the Android 37.2 ARM64 image.
+  `--keep` retains both the VM and its extra disk.
   Fresh-VM captures replace the synthetic fixtures.
 
 ## 8. Decisions log
@@ -571,7 +574,9 @@ still reachable). Sections: **Doctor**, **Updates**, **Packages**, **Settings**,
 - **Android** (M3, decided 2026-12-07): command-line tools only, no Android
   Studio. `android-commandlinetools` cask, then `sdkmanager` (licenses
   accepted) installs platform-tools (adb), the latest platform, build-tools,
-  the emulator and an arm64 system image. Shared (2026-12-07, "admin only"): one SDK
+  the emulator and the newest stable Google APIs arm64 image. Parse both legacy
+  semicolon IDs and slash paths from Android CLI 24, including minor API levels.
+  Select the image independently when it trails the platform. Shared (2026-12-07, "admin only"): one SDK
   in `/opt/android-sdk`, root-owned and readable by everyone, installed by an
   admin; each account creates its own AVD from it. NDK and CMake: Gradle fetches
   the exact versions a React Native project pins, but can't write the shared SDK

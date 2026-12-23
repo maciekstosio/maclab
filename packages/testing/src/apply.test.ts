@@ -524,13 +524,31 @@ describe('mobile packages', () => {
     await apply('pkg.android-sdk', sys, undefined, { role: 'standard' });
     expect(sys.calls).toHaveLength(1);
     const script = sys.calls[0]!.slice('(admin) '.length);
-    for (const part of ['SDK=/opt/android-sdk', 'sm --licenses', `${PATHS.mise} where java`, 'export HOME=/var/root/.maclab-mise', 'grep -oE \'platforms;android-[0-9]+ \'', 'google_apis;arm64-v8a', '"cmdline-tools;latest"', 'chmod -R a+rX "$SDK"', '/etc/paths.d/android-sdk'])
+    for (const part of ['SDK=/opt/android-sdk', 'sm --licenses', `${PATHS.mise} where java`, 'export HOME=/var/root/.maclab-mise', 'google_apis;arm64-v8a', '"cmdline-tools;latest"', 'chmod -RH a+rX "$SDK"', '/etc/paths.d/android-sdk'])
       expect(script).toContain(part);
     expect(script).not.toContain('avdmanager');
     // Syntax only (bash -n runs nothing).
     const check = Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(script) });
     expect(check.stderr.toString()).toBe('');
     expect(check.exitCode).toBe(0);
+  });
+
+  test('Android SDK: selects stable releases from both package listing formats', async () => {
+    const sys = new RecordingSystem(() => ok);
+    await apply('pkg.android-sdk', sys);
+    const script = sys.calls[0]!;
+    // Run only the list parser, without any installs or privilege changes.
+    const parser = script.slice(script.indexOf('ids=$('), script.indexOf('sm --install'));
+    for (const sep of [';', '/']) {
+      const list = [
+        'platforms/android-36', 'platforms/android-37.2', 'platforms/android-38.0-beta2',
+        'build-tools/37.0.0', 'build-tools/38.0.0-rc2',
+        'system-images/android-37.0/google_apis/arm64-v8a', 'system-images/android-38/google_apis/x86_64',
+      ].map((id) => '  ' + id.replaceAll('/', sep) + '  | 1.0').join('\n');
+      const result = Bun.spawnSync(['/bin/bash', '-c', parser], { env: { ...process.env, list } });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString().trim()).toBe('Installing platforms;android-37.2, build-tools;37.0.0, system-images;android-37.0;google_apis;arm64-v8a');
+    }
   });
 
   test('Android virtual device: a per-user script (the shared image, AVD, ANDROID_HOME), no admin', async () => {

@@ -15,7 +15,7 @@
 // Needs `tart` (https://github.com/openai/tart). The vanilla images log in
 // automatically as admin/admin with SSH on.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { rmSync, chmodSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -125,11 +125,16 @@ async function main() {
       must('bun', ['build', '--compile', '--target=bun-darwin-arm64', join(root, entry!), '--outfile', join(build, out!)], { quiet: true });
     }
   }
+  // The vanilla 50 GB disk runs out of space unpacking current Android images.
+  const sdkDisk = android && !release ? join(build, vm + '.dmg') : null;
   must(tart, ['clone', image, vm]);
-  const run = spawn(tart, ['run', ...(watch ? [] : ['--no-graphics']), vm], { stdio: 'ignore', detached: true });
-  run.unref();
   let stopRecording: (() => Promise<void>) | null = null;
   try {
+    if (sdkDisk) {
+      must('/usr/bin/hdiutil', ['create', '-size', '24g', '-fs', 'APFS', '-volname', 'MaclabSDK', '-layout', 'GPTSPUD', sdkDisk]);
+    }
+    const args = ['run', ...(sdkDisk ? ['--disk', sdkDisk] : []), ...(watch ? [] : ['--no-graphics']), vm];
+    spawn(tart, args, { stdio: 'ignore', detached: true }).unref();
     ip = must(tart, ['ip', '--wait', '180', vm]).trim();
     console.log(`VM ${vm} at ${ip}`);
     for (let i = 0; ; i++) {
@@ -210,10 +215,12 @@ async function main() {
   } finally {
     await stopRecording?.();
     if (keep) {
+      if (sdkDisk) console.log(`Keep this disk attached with --disk ${sdkDisk} until you delete the VM.`);
       console.log(`Kept ${vm} running at ${ip}. Delete with: tart stop ${vm} && tart delete ${vm}`);
     } else {
       sh(tart, ['stop', vm]);
       sh(tart, ['delete', vm]);
+      if (sdkDisk) rmSync(sdkDisk, { force: true });
     }
   }
 }

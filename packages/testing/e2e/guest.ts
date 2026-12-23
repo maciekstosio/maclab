@@ -124,6 +124,13 @@ function sudo(args: string[]) {
 async function main() {
   await engine.start();
   if (phase === 'agent') return agentPhase();
+  if (process.argv.includes('--android')) {
+    const volume = '/Volumes/MaclabSDK';
+    sudo(['/usr/sbin/diskutil', 'enableOwnership', volume]);
+    sudo(['/bin/mkdir', '-p', '/opt', volume + '/sdk']);
+    sudo(['/bin/ln', '-s', volume + '/sdk', '/opt/android-sdk']);
+    console.log('ok   Android SDK volume mounted');
+  }
   for (const s of view.allSteps.length ? view.allSteps : view.steps) report.initial[s.id] = s.status.kind;
 
   // 1. Preset
