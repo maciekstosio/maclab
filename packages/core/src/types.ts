@@ -30,7 +30,7 @@ export interface AdminExecOptions extends ExecOptions {
    * "$MACLAB_SECRETS/<file>" (0600), which the script polls for. null: cancelled
    * (the file gets the word `cancel`).
    */
-  answers?: { file: string; when: RegExp; ask: () => Promise<string | null> }[];
+  answers?: { file: string; when: RegExp; timeoutMs?: number; ask: () => Promise<string | null> }[];
 }
 
 /** The only way maclab touches the Mac. Real (`system-node`) or mock. */

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { closeSync, createReadStream, createWriteStream, openSync, readSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { access, appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile, chmod } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -103,6 +104,8 @@ export class NodeSystem implements System {
   async execAsAdmin(script: string, opts: AdminExecOptions = {}): Promise<ExecResult> {
     // A private (0700) folder: the script, and each secret in its own 0600 file. Removed afterwards.
     const dir = await mkdtemp(join(tmpdir(), 'maclab-'));
+    let stream: ReturnType<typeof followOutput> | undefined;
+    const lifecycle = new AbortController();
     try {
       let preamble = '';
       if ((opts.secrets && Object.keys(opts.secrets).length) || opts.answers?.length) {
@@ -113,31 +116,46 @@ export class NodeSystem implements System {
           await writeFile(join(secrets, key), value, { mode: 0o600 });
         }
         preamble = `MACLAB_SECRETS='${secrets}'\n`;
-        if (opts.answers?.length) opts = { ...opts, onLine: answering(opts, secrets) };
+        if (opts.answers?.length) {
+          // do shell script buffers until exit. Read the child directly, including
+          // prompts that don't end in a newline. Never match the script preview.
+          stream = followOutput(join(dir, 'output'), answering(opts, secrets, lifecycle.signal));
+          preamble += 'exec >>"$MACLAB_SECRETS/../output" 2>&1\n';
+        }
       }
       const file = join(dir, 'admin.sh');
       await writeFile(file, `#!/bin/bash\n${preamble}${script}\n`, { mode: 0o700 });
       await chmod(file, 0o700);
       opts.onLine?.(`(as administrator) ${script.split('\n').filter((l) => l && l !== 'set -e').join(' ; ')}`);
 
-      // A standard user who unlocked: an administrator's name + password.
-      if (this.credentials) return await this.runWithCredentials(file, this.credentials.name, this.credentials.password, opts);
-      // maclab already asked for this user's password (sysadminctl needs it as well).
-      if (opts.password !== undefined) {
-        if (this.opts.admin === 'osascript') return await this.runWithCredentials(file, this.user, opts.password, opts);
-        return await this.sudo(file, opts.password, opts);
-      }
-      if (this.opts.admin === 'osascript') {
-        const prompt = `maclab needs your password to ${opts.reason ?? 'make changes'}.`;
-        const as = `do shell script "/bin/bash " & quoted form of ${appleScriptString(file)} with prompt ${appleScriptString(prompt)} with administrator privileges`;
-        return await this.exec('/usr/bin/osascript', ['-e', as], opts);
-      }
-      const pw = this.passwordProvider ? await this.passwordProvider(opts.reason ?? 'make changes') : null;
-      if (pw === null) return { code: 1, stdout: '', stderr: 'User canceled.' };
-      return await this.sudo(file, pw, opts);
+      const result = await this.elevate(file, opts);
+      if (!stream) return result;
+      lifecycle.abort();
+      const output = stream.finish();
+      return { ...result, stdout: output + result.stdout };
     } finally {
+      lifecycle.abort();
+      stream?.close();
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  private async elevate(file: string, opts: AdminExecOptions): Promise<ExecResult> {
+    // A standard user who unlocked: an administrator's name + password.
+    if (this.credentials) return await this.runWithCredentials(file, this.credentials.name, this.credentials.password, opts);
+    // maclab already asked for this user's password (sysadminctl needs it as well).
+    if (opts.password !== undefined) {
+      if (this.opts.admin === 'osascript') return await this.runWithCredentials(file, this.user, opts.password, opts);
+      return await this.sudo(file, opts.password, opts);
+    }
+    if (this.opts.admin === 'osascript') {
+      const prompt = `maclab needs your password to ${opts.reason ?? 'make changes'}.`;
+      const as = `do shell script "/bin/bash " & quoted form of ${appleScriptString(file)} with prompt ${appleScriptString(prompt)} with administrator privileges`;
+      return await this.exec('/usr/bin/osascript', ['-e', as], opts);
+    }
+    const pw = this.passwordProvider ? await this.passwordProvider(opts.reason ?? 'make changes') : null;
+    if (pw === null) return { code: 1, stdout: '', stderr: 'User canceled.' };
+    return await this.sudo(file, pw, opts);
   }
 
   private sudo(file: string, password: string, opts: ExecOptions): Promise<ExecResult> {
@@ -245,24 +263,61 @@ export class NodeSystem implements System {
   }
 }
 
-/**
- * Wraps onLine: when a line matches an answer's `when` (once per answer), asks for
- * it and writes it to the secrets folder (temp file + rename, so the script never
- * reads half a file). The script polls for "$MACLAB_SECRETS/<file>".
- */
-export function answering(opts: AdminExecOptions, secrets: string): (line: string) => void {
+// Only interactive commands use this channel. Pre-create the file as the caller,
+// so even an elevated process with a restrictive umask can send output back.
+function followOutput(path: string, line: (text: string, partial?: boolean) => void) {
+  const fd = openSync(path, 'wx+', 0o600);
+  const buffer = Buffer.alloc(65536);
+  const decoder = new StringDecoder('utf8');
+  let output = '';
+  let rest = '';
+  function drain(final = false) {
+    for (;;) {
+      const n = readSync(fd, buffer, 0, buffer.length, null);
+      if (!n) break;
+      const chunk = decoder.write(buffer.subarray(0, n));
+      output += chunk;
+      const parts = (rest + chunk).split(/\r\n?|\n/);
+      rest = parts.pop()!;
+      for (const part of parts) if (part.trim()) line(part);
+      if (rest && !final) line(rest, true);
+    }
+    if (final && rest.trim()) line(rest);
+  }
+  const timer = setInterval(() => drain(), 100);
+  return {
+    finish() { drain(true); return output; },
+    close() { clearInterval(timer); closeSync(fd); },
+  };
+}
+
+/** Ask once per answer, including when a prompt spans multiple reads. */
+export function answering(opts: AdminExecOptions, secrets: string, signal?: AbortSignal) {
   const done = new Set<string>();
-  return (line) => {
-    opts.onLine?.(line);
+  for (const a of opts.answers ?? []) {
+    if (!/^[\w.-]+$/.test(a.file)) throw new Error(`bad answer name ${a.file}`);
+  }
+  return (line: string, partial = false) => {
+    if (!partial) opts.onLine?.(line);
+    if (signal?.aborted) return;
     for (const a of opts.answers ?? []) {
       if (done.has(a.file) || !a.when.test(line)) continue;
-      if (!/^[\w.-]+$/.test(a.file)) throw new Error(`bad answer name ${a.file}`);
       done.add(a.file);
-      void a.ask().then(async (v) => {
+      const respond = async (value: string | null) => {
+        if (signal?.aborted) return;
         const tmp = join(secrets, `.${a.file}.tmp`);
-        await writeFile(tmp, v ?? 'cancel', { mode: 0o600 });
+        await writeFile(tmp, value ?? 'cancel', { mode: 0o600 });
         await rename(tmp, join(secrets, a.file));
+      };
+      let timer: ReturnType<typeof setTimeout>;
+      const expired = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), a.timeoutMs ?? 900_000);
+        signal?.addEventListener('abort', () => resolve(null), { once: true });
       });
+      void Promise.race([a.ask().catch(() => null), expired])
+        .then(respond)
+        .catch(() => { if (!signal?.aborted) opts.onLine?.('Could not write the prompt answer'); })
+        .finally(() => clearTimeout(timer));
     }
   };
 }

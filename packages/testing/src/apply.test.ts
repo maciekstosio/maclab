@@ -482,7 +482,7 @@ describe('mobile packages', () => {
 
   test('Xcode: xcodes first, then one root script; the Apple ID only in secret files, the code written when xcodes asks', async () => {
     const sys = new RecordingSystem(() => ok);
-    sys.adminOutput = ['Downloading Xcode 27.2', 'Two-factor authentication is enabled for this account.'];
+    sys.adminOutput = ['Two-factor authentication is enabled for this account.', 'Enter the 6 digit code from one of your trusted devices:'];
     const asked: string[] = [];
     await apply('pkg.xcode', sys, undefined, {
       askAppleId: async (r) => (asked.push(`apple ${r}`), APPLE),
@@ -493,7 +493,9 @@ describe('mobile packages', () => {
     const admin = sys.calls.filter((c) => c.startsWith('(admin)'));
     expect(admin).toHaveLength(1);
     expect(admin[0]).toContain('export XCODES_USERNAME="$(cat "$s/apple-id")" XCODES_PASSWORD="$(cat "$s/apple-password")"');
-    expect(admin[0]).toContain(`${PATHS.script} -q /dev/null ${PATHS.xcodes} install --latest --select --experimental-unxip --empty-trash < <(code)`);
+    expect(admin[0]).toContain(`${PATHS.script} -q /dev/null ${PATHS.bash} -c`);
+    expect(admin[0]).toContain(`${PATHS.stty} -echo`);
+    expect(admin[0]).toContain(`maclab ${PATHS.xcodes} install --latest --select --experimental-unxip --empty-trash < <(code)`);
     expect(sys.secrets).toEqual([{ 'apple-id': APPLE.name, 'apple-password': APPLE.password }]);
     expect(sys.answered).toEqual({ code: '123456' });
     expect(Bun.spawnSync(['/bin/bash', '-n'], { stdin: new TextEncoder().encode(admin[0]!.slice('(admin) '.length)) }).exitCode).toBe(0);
@@ -510,6 +512,21 @@ describe('mobile packages', () => {
     sys.adminOutput = ['Enter "6" digit code from one of your trusted devices:'];
     await apply('pkg.xcode', sys, undefined, { askAppleId: async () => APPLE, askCode: async () => null });
     expect(sys.answered).toEqual({ code: 'cancel' });
+  });
+
+  test('Xcode: sign-in questions maclab cannot answer stop xcodes with a reason, without asking for a code', async () => {
+    for (const [lines, reason] of [
+      [['Invalid username and password combination.', 'Try entering your password again'], /refused this Apple ID or password/],
+      [['- This account uses federated authentication via Example'], /organization's website/],
+      [['Two-factor authentication is enabled for this account.', 'Trusted phone numbers:'], /pick a phone number/],
+    ] as const) {
+      const sys = new RecordingSystem(() => ok, {}, [PATHS.xcodes]);
+      sys.adminOutput = [...lines];
+      let codes = 0;
+      await expect(apply('pkg.xcode', sys, undefined, { askAppleId: async () => APPLE, askCode: async () => (codes++, '123456') })).rejects.toThrow(reason);
+      expect(codes).toBe(0);
+      expect(sys.answered).toEqual({ code: 'cancel' });
+    }
   });
 
   test('iOS Simulator: xcodebuild -downloadPlatform as admin; Android tools: the cask', async () => {
