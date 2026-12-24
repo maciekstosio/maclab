@@ -37,15 +37,35 @@ AirDrop: copy it with `scp`. SHA-256 checks transfer integrity only.
   and packaged test-mode TUI in a fresh VM. Separately, `bun run e2e -- --android`
   exercises real setup in a disposable VM, including the agent account.
   Allow an extra 24 GiB for its temporary Android SDK disk.
-- The Package maclab workflow builds and tests an ad hoc package, by hand or on a `v*` tag.
+- The Package maclab workflow tests, signs, notarizes and packages maclab on a
+  `v*` tag, or by hand from the Actions tab. Turn "sign" off for an ad hoc build,
+  which needs no secrets.
 
-To release, on a Mac with the Developer ID Application certificate:
+To release:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+gh run watch                       # pick the Package maclab run
+gh run download <run id> -n maclab-arm64 -D release-0.1.0
+cd release-0.1.0 && gh release create v0.1.0 --generate-notes maclab-0.1.0-arm64.zip SHA256SUMS install.sh
+```
+
+The workflow needs these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | Developer ID Application certificate with its private key, exported from Keychain Access as .p12, in base64 |
+| `MACOS_CERTIFICATE_PASSWORD` | the password chosen for that export |
+| `NOTARY_KEY_P8` | contents of the App Store Connect team API key (`AuthKey_….p8`, Developer role) |
+| `NOTARY_KEY_ID` | its Key ID |
+| `NOTARY_ISSUER_ID` | the Issuer ID shown above the list of team keys |
+
+To build the same package on a Mac that has the certificate:
 
 ```sh
 xcrun notarytool store-credentials maclab-notary    # once: Apple ID, team ID, app-specific password
 MACLAB_NOTARY_PROFILE=maclab-notary bun run package 0.1.0
 bash scripts/test-release.sh
-gh release create v0.1.0 --generate-notes apps/desktop/release/{maclab-0.1.0-arm64.zip,SHA256SUMS,install.sh}
 ```
 
 `install.sh`'s default download URL works without a login only if the release is public.
