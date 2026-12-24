@@ -410,8 +410,10 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
   release from maciekstosio/maclab. See README.md for the offline procedure.
 - Install to /Applications when writable or ~/Applications otherwise.
   ~/.local/bin/maclab starts the TUI and `maclab gui` opens the desktop app.
-- CI builds and tests an ad hoc package. Releases are made on a Mac that has the
-  certificate (README), so no signing key or Apple login is stored on GitHub.
+- The Package maclab workflow signs, notarizes and tests the package on a `v*` tag
+  or by hand (`sign=false` for an ad hoc one) and keeps it as an artifact.
+  The certificate and a notary API key are repository secrets (README); no Apple
+  login is stored on GitHub. Publishing a release stays a manual step.
 
 ## 7. Testing
 

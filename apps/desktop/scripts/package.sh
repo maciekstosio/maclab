@@ -3,10 +3,16 @@
 #   package.sh [version]                                      ad hoc signed (tests, CI)
 #   MACLAB_NOTARY_PROFILE=<profile> package.sh [version]      Developer ID signed, notarized and stapled
 # The profile holds the Apple login, in the Keychain: xcrun notarytool store-credentials <profile>
+# CI has no profile: MACLAB_NOTARY_KEY=<AuthKey.p8> NOTARY_KEY_ID=… NOTARY_ISSUER_ID=… (scripts/ci-signing.sh)
 # MACLAB_SIGN=1 signs with Developer ID without notarizing.
 set -euo pipefail
 version=${1:-0.1.0}
-notary=${MACLAB_NOTARY_PROFILE:-}
+notary=
+if [ -n "${MACLAB_NOTARY_KEY:-}" ]; then
+  notary=(--key "$MACLAB_NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+elif [ -n "${MACLAB_NOTARY_PROFILE:-}" ]; then
+  notary=(--keychain-profile "$MACLAB_NOTARY_PROFILE")
+fi
 sign=${MACLAB_SIGN:-${notary:+1}}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
 bun run build
@@ -31,8 +37,12 @@ fi
 codesign --verify --deep --strict "$app"
 if [ -n "$notary" ]; then
   ditto -c -k --keepParent "$app" "release/$zip"
-  xcrun notarytool submit "release/$zip" --keychain-profile "$notary" --wait --timeout 60m | tee release/notary.log
-  grep -q 'status: Accepted' release/notary.log
+  xcrun notarytool submit "release/$zip" "${notary[@]}" --wait --timeout 60m | tee release/notary.log || true
+  if ! grep -q 'status: Accepted' release/notary.log; then
+    # Apple's log names each file it refused and why.
+    xcrun notarytool log "$(awk '$1 == "id:" {print $2; exit}' release/notary.log)" "${notary[@]}" >&2 || true
+    exit 1
+  fi
   # The ticket goes inside the app, so it opens offline too; then zip it again.
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"

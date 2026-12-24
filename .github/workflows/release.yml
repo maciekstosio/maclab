@@ -1,15 +1,26 @@
-# Builds and tests an ad hoc signed package. Releases are signed, notarized and
-# published from a Mac that has the Developer ID certificate (README).
+# Tests, signs, notarizes and packages maclab. The secrets are listed in README.
 name: Package maclab
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version
+        default: 0.1.0
+      sign:
+        description: Sign and notarize (needs the repository secrets)
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   package:
     runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      SIGN: ${{ github.event_name == 'push' || inputs.sign }}
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,10 +32,22 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test packages
       - run: bun run typecheck
-      - run: |
-          version=0.1.0
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="${GITHUB_REF_NAME#v}"; fi
-          bun run package "$version"
+      - name: Load the certificate and the notary key
+        if: env.SIGN == 'true'
+        run: bash scripts/ci-signing.sh
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      - name: Package
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          bun run package "$VERSION"
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
       - run: bash scripts/test-release.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -33,3 +56,10 @@ jobs:
             apps/desktop/release/*.zip
             apps/desktop/release/SHA256SUMS
             apps/desktop/release/install.sh
+            apps/desktop/release/maclab-offline.tar
+          if-no-files-found: error
+      - name: Remove the certificate and the notary key
+        if: always() && env.SIGN == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/maclab-signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/maclab-notary.p8"
