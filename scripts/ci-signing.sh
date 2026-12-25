@@ -4,7 +4,8 @@
 # Changes the keychain search list, so it refuses to run on a personal Mac.
 set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo 'Runs on GitHub Actions only' >&2; exit 1; }
-for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+# CSC_KEY_PASSWORD may be empty: a .p12 can be exported without one.
+for name in CSC_LINK APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
   [ -n "${!name:-}" ] || { echo "Missing the repository secret $name" >&2; exit 1; }
 done
 umask 077
@@ -26,7 +27,7 @@ security -i > /dev/null <<COMMANDS
 create-keychain -p $password "$keychain"
 set-keychain-settings -lut 7200 "$keychain"
 unlock-keychain -p $password "$keychain"
-import "$p12" -k "$keychain" -f pkcs12 -P $(quote "$CSC_KEY_PASSWORD") -T /usr/bin/codesign
+import "$p12" -k "$keychain" -f pkcs12 -P $(quote "${CSC_KEY_PASSWORD:-}") -T /usr/bin/codesign
 set-key-partition-list -S apple-tool:,apple:,codesign: -s -k $password "$keychain"
 COMMANDS
 security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
