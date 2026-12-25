@@ -54,11 +54,11 @@ The workflow needs these repository secrets:
 
 | Secret | Value |
 | --- | --- |
-| `MACOS_CERTIFICATE_P12` | Developer ID Application certificate with its private key, exported from Keychain Access as .p12, in base64 |
-| `MACOS_CERTIFICATE_PASSWORD` | the password chosen for that export |
-| `NOTARY_KEY_P8` | contents of the App Store Connect team API key (`AuthKey_….p8`, Developer role) |
-| `NOTARY_KEY_ID` | its Key ID |
-| `NOTARY_ISSUER_ID` | the Issuer ID shown above the list of team keys |
+| `CSC_LINK` | Developer ID Application certificate with its private key, exported from Keychain Access as .p12, in base64 |
+| `CSC_KEY_PASSWORD` | the password chosen for that export |
+| `APPLE_API_KEY` | contents of the App Store Connect team API key (`AuthKey_….p8`, Developer role) |
+| `APPLE_API_KEY_ID` | its Key ID |
+| `APPLE_API_ISSUER` | the Issuer ID shown above the list of team keys |
 
 To build the same package on a Mac that has the certificate:
 

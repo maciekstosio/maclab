@@ -3,13 +3,13 @@
 #   package.sh [version]                                      ad hoc signed (tests, CI)
 #   MACLAB_NOTARY_PROFILE=<profile> package.sh [version]      Developer ID signed, notarized and stapled
 # The profile holds the Apple login, in the Keychain: xcrun notarytool store-credentials <profile>
-# CI has no profile: MACLAB_NOTARY_KEY=<AuthKey.p8> NOTARY_KEY_ID=… NOTARY_ISSUER_ID=… (scripts/ci-signing.sh)
+# CI has no profile: MACLAB_NOTARY_KEY=<AuthKey.p8> APPLE_API_KEY_ID=… APPLE_API_ISSUER=… (scripts/ci-signing.sh)
 # MACLAB_SIGN=1 signs with Developer ID without notarizing.
 set -euo pipefail
 version=${1:-0.1.0}
 notary=
 if [ -n "${MACLAB_NOTARY_KEY:-}" ]; then
-  notary=(--key "$MACLAB_NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+  notary=(--key "$MACLAB_NOTARY_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
 elif [ -n "${MACLAB_NOTARY_PROFILE:-}" ]; then
   notary=(--keychain-profile "$MACLAB_NOTARY_PROFILE")
 fi
