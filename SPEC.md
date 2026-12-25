@@ -277,7 +277,8 @@ literal commands, shown in the UI under **Show commands** so nothing is hidden.
 Each step has `id`, `screen`, `title`, `why`, `mode`, optional `dependsOn`,
 `appliesTo(choices)`, `commands(choices, sys, role)` (displayed), `check()`,
 `apply()`, `guide`. `alsoOn: ScreenId[] | (choices) => ScreenId[]` shows a step on other screens too (the
-Doctor re-lists setup steps that should still hold); there it appears only if its
+Doctor re-lists setup steps that should still hold; Accounts shows Claude Code before
+its sign-in, because every account installs its own); there it appears only if its
 own screen is one this user has (wizard, managed or dashboard), so an admin who
 handed the runner to `agent` sees no runner or logins. `poll: false` keeps a slow
 check (brew outdated) out of the 3 s polling. `choice(choices, sys, role)` puts a small

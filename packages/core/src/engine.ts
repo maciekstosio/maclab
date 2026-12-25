@@ -24,7 +24,7 @@ import type {
   System,
   ViewState,
 } from './types';
-import { DASHBOARD, FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES } from './types';
+import { DASHBOARD, FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES, SCREEN_TITLES } from './types';
 import { AGENT_ACCOUNT, accountNameError } from './util';
 
 export const ALL_STEPS: StepDef[] = [
@@ -385,7 +385,9 @@ export class Engine {
     const applies = (s: StepDef) => s.appliesTo?.(this.choices) ?? true;
     const own = this.steps.filter((s) => s.screen === screen && applies(s));
     const also = this.steps.filter((s) => s.screen !== screen && onScreen(s, screen, this.choices) && applies(s) && this.reachable(s.screen));
-    return [...own, ...also];
+    // In the wizard, what this screen's own steps need comes first (Claude Code before its sign-in).
+    const needed = (s: StepDef) => !DASHBOARD.includes(screen) && own.some((o) => o.dependsOn?.includes(s.id));
+    return [...also.filter(needed), ...own, ...also.filter((s) => !needed(s))];
   }
 
   /** Re-checked while visible: guided and action steps (people finish them elsewhere), unless slow. */
@@ -577,6 +579,13 @@ export class Engine {
     await this.runStep(step);
   }
 
+  /** For a missing dependency that isn't on this screen: who installs it, and where. */
+  private whereToGet(def: StepDef): string {
+    if (this.managed(def)) return '. An administrator has to install it.';
+    if (this.screenSteps(this.screen).includes(def)) return '';
+    return `. Install it on the ${SCREEN_TITLES[def.screen]} screen.`;
+  }
+
   private async runStep(step: StepDef): Promise<void> {
     for (const dep of step.dependsOn ?? []) {
       const st = this.status.get(dep);
@@ -584,7 +593,7 @@ export class Engine {
       const def = this.steps.find((s) => s.id === dep);
       // A dependency on another screen may not have been checked yet.
       if (def && (await this.check(def, true))) continue;
-      this.set(step.id, { kind: 'failed', reason: `Needs ${def?.title ?? dep} first` });
+      this.set(step.id, { kind: 'failed', reason: `Needs ${def?.title ?? dep} first${def ? this.whereToGet(def) : ''}` });
       return;
     }
     if (!step.apply) {

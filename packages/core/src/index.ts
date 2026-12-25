@@ -15,21 +15,6 @@ export { PATHS, AGENT_ACCOUNT, accountNameError, agentName, claudePath, isReadOn
 export { tailscaleStatus } from './steps/guided';
 export { launchAgentPlist } from './steps/runner';
 
-export const SCREEN_TITLES: Record<import('./types').ScreenId, string> = {
-  preset: 'Choose a preset',
-  essentials: 'Essentials',
-  tailscale: 'Tailscale',
-  remote: 'Remote access',
-  agent: 'Agent account',
-  runner: 'Runner',
-  accounts: 'Accounts',
-  connect: 'How to connect',
-  ready: 'Ready',
-  doctor: 'Doctor',
-  packages: 'Packages',
-  updates: 'Updates',
-};
-
 /** Doctor rows are grouped by where they come from. */
 export const DOCTOR_GROUPS: Partial<Record<import('./types').ScreenId, string>> = {
   doctor: 'Right now',
@@ -48,7 +33,7 @@ export const SCREEN_WHY: Record<import('./types').ScreenId, string> = {
   remote: 'For maintenance: SSH for terminal access, Screen Sharing to see and control the desktop.',
   agent: 'Who runs the AI tools. A separate standard account keeps them away from admin rights; this account stays for managing the Mac.',
   runner: 'The app that runs your agents and that your phone connects to.',
-  accounts: 'Sign the agent CLIs in on this Mac. Logins on your laptop do not carry over.',
+  accounts: 'Every account on this Mac needs its own Claude Code and its own logins. Nothing carries over from your laptop or another account.',
   connect: 'Pair your phone (and optionally your laptop) with the runner on this Mac.',
   ready: 'This Mac is set up. Run maclab again any time: finished steps show as done.',
   doctor: 'Is this Mac still as setup left it, and how is it doing right now. Fix what maclab can fix from here.',

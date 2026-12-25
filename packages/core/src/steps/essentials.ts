@@ -227,10 +227,11 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.claude',
     screen: 'essentials',
-    alsoOn: ['doctor'],
+    // On Accounts too: it installs per account, and an agent account's setup has no Essentials step.
+    alsoOn: ['accounts', 'doctor'],
     title: 'Claude Code',
     goal: 'Installed',
-    why: 'Anthropic\'s coding agent CLI. Both runners drive it.',
+    why: 'Anthropic\'s coding agent CLI. Both runners drive it. Every account needs its own copy, even if another account on this Mac has it. No administrator needed.',
     mode: 'auto',
     commands: () => ['curl -fsSL https://claude.ai/install.sh | bash'],
     check: (ctx) => version(ctx, claudePath(ctx.sys.home)),

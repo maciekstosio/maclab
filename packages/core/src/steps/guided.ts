@@ -88,13 +88,13 @@ export const guidedSteps: StepDef[] = [
     why: 'Terminal access for maintenance, from your laptop or phone over Tailscale.',
     mode: 'guided',
     guide: {
-      instructions: ['Open System Settings → General → Sharing.', 'Turn on "Remote Login".', 'Keep access limited to your account.'],
+      instructions: ['Open System Settings → General → Sharing.', 'Scroll to the bottom. Under Advanced, turn on "Remote Login".', 'Keep access limited to your account.'],
       settingsUrl: SHARING,
       openLabel: 'Open Sharing settings',
     },
     async check(ctx) {
       const ok = await listening(ctx, 22);
-      return { ok, detail: ok ? 'SSH is accepting connections' : 'Remote Login is off' };
+      return { ok, detail: ok ? 'SSH is accepting connections' : 'Off. Turn it on under Advanced, at the bottom of Sharing settings' };
     },
   },
   {

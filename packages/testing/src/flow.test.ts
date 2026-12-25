@@ -446,6 +446,24 @@ describe('dashboard', () => {
     expect(step('update.mise').log.join('\n')).toContain('[simulated] $ /opt/homebrew/bin/mise upgrade <your tools>');
   });
 
+  test('agent account: Accounts offers Claude Code before its sign-in, without an administrator; says who installs Codex', async () => {
+    const { engine, view, step } = await setup('fresh', { role: 'standard' });
+    await engine.dispatch({ type: 'chooseRunner', runner: 'orca' });
+    await engine.dispatch({ type: 'goto', screen: 'accounts' });
+    expect(view().steps.map((s) => s.id)).toEqual(['tool.claude', 'account.claude', 'account.codex']);
+    expect(step('tool.claude').managed).toBe(false);
+
+    await engine.dispatch({ type: 'runStep', id: 'account.claude' });
+    expect(step('account.claude').status).toMatchObject({ kind: 'failed', reason: 'Needs Claude Code first' });
+    await engine.dispatch({ type: 'runStep', id: 'account.codex' });
+    expect(step('account.codex').status).toMatchObject({ kind: 'failed', reason: 'Needs Codex first. An administrator has to install it.' });
+
+    await engine.dispatch({ type: 'applyAll' });
+    expect(step('tool.claude').status.kind).toBe('done');
+    await engine.dispatch({ type: 'retry', id: 'account.claude' });
+    expect(step('account.claude').status.kind).toBe('done');
+  });
+
   test('admin who handed the runner to an agent account: no runner or logins on their Doctor', async () => {
     const { engine, view } = await setup('fresh', { state: { version: 3, setupDone: true, screen: 'ready', choices: { preset: 'gui-host', runner: null, agent: 'create' } } });
     await engine.dispatch({ type: 'goto', screen: 'doctor' });

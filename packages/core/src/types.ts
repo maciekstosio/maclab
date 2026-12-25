@@ -338,3 +338,18 @@ export type Intent =
   | { type: 'overrideAll'; value: Override | null }
   | ({ type: 'submitPassword' } & PromptAnswer)
   | { type: 'cancelPrompt' };
+
+export const SCREEN_TITLES: Record<ScreenId, string> = {
+  preset: 'Choose a preset',
+  essentials: 'Essentials',
+  tailscale: 'Tailscale',
+  remote: 'Remote access',
+  agent: 'Agent account',
+  runner: 'Runner',
+  accounts: 'Accounts',
+  connect: 'How to connect',
+  ready: 'Ready',
+  doctor: 'Doctor',
+  packages: 'Packages',
+  updates: 'Updates',
+};
