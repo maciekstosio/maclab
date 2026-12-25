@@ -169,6 +169,8 @@ export class Engine {
   private connect: ConnectInfo = { tailscaleName: null, tailscaleIp: null };
   private listeners = new Set<(v: ViewState) => void>();
   private pollToken = 0;
+  /** The screen a sign-in sent the person away from (sendToInstall). */
+  private returnTo: ScreenId | null = null;
   private stopped = false;
   private readonly steps: StepDef[];
   private readonly pollMs: number;
@@ -385,9 +387,7 @@ export class Engine {
     const applies = (s: StepDef) => s.appliesTo?.(this.choices) ?? true;
     const own = this.steps.filter((s) => s.screen === screen && applies(s));
     const also = this.steps.filter((s) => s.screen !== screen && onScreen(s, screen, this.choices) && applies(s) && this.reachable(s.screen));
-    // In the wizard, what this screen's own steps need comes first (Claude Code before its sign-in).
-    const needed = (s: StepDef) => !DASHBOARD.includes(screen) && own.some((o) => o.dependsOn?.includes(s.id));
-    return [...also.filter(needed), ...own, ...also.filter((s) => !needed(s))];
+    return [...own, ...also];
   }
 
   /** Re-checked while visible: guided and action steps (people finish them elsewhere), unless slow. */
@@ -396,6 +396,7 @@ export class Engine {
   }
 
   private async move(delta: number): Promise<void> {
+    if (this.returnTo) return this.enter(this.returnTo);
     if (this.screen === 'ready' && delta > 0) {
       // Finishing the wizard: from now on maclab opens on the Doctor.
       this.setupDone = true;
@@ -410,6 +411,7 @@ export class Engine {
   }
 
   private async enter(screen: ScreenId): Promise<void> {
+    this.returnTo = null;
     this.screen = this.reachable(screen) ? screen : this.flow[0]!;
     await this.save();
     this.emit();
@@ -576,7 +578,23 @@ export class Engine {
       return;
     }
     if (step.admin && !step.apply) return this.runAdminBatch([step]);
+    if (this.screen === 'accounts' && (await this.sendToInstall(step))) return;
     await this.runStep(step);
+  }
+
+  /** A sign-in whose tool isn't installed: opens the screen that installs it. Next or Back then returns here. */
+  private async sendToInstall(login: StepDef): Promise<boolean> {
+    for (const dep of login.dependsOn ?? []) {
+      const def = this.steps.find((s) => s.id === dep);
+      if (!def || !this.reachable(def.screen) || (await this.check(def, true))) continue;
+      const from = this.screen;
+      if (this.status.get(login.id)?.kind === 'failed') this.status.delete(login.id);
+      await this.enter(def.screen);
+      this.returnTo = from;
+      this.message = `${this.managed(def) ? `Unlock, then install ${def.title}` : `Install ${def.title}`} here. Then go back to log in.`;
+      return true;
+    }
+    return false;
   }
 
   /** For a missing dependency that isn't on this screen: who installs it, and where. */

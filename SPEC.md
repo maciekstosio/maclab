@@ -277,8 +277,7 @@ literal commands, shown in the UI under **Show commands** so nothing is hidden.
 Each step has `id`, `screen`, `title`, `why`, `mode`, optional `dependsOn`,
 `appliesTo(choices)`, `commands(choices, sys, role)` (displayed), `check()`,
 `apply()`, `guide`. `alsoOn: ScreenId[] | (choices) => ScreenId[]` shows a step on other screens too (the
-Doctor re-lists setup steps that should still hold; Accounts shows Claude Code before
-its sign-in, because every account installs its own); there it appears only if its
+Doctor re-lists setup steps that should still hold); there it appears only if its
 own screen is one this user has (wizard, managed or dashboard), so an admin who
 handed the runner to `agent` sees no runner or logins. `poll: false` keeps a slow
 check (brew outdated) out of the 3 s polling. `choice(choices, sys, role)` puts a small
@@ -302,7 +301,8 @@ Statuses: `unknown | checking | done | missing | queued | running(phase, progres
 A step is done only if its `check()` passes now; failures stay visible until it does.
 
 The **engine** owns screens, statuses, logs, sudo batching, dependency waits
-("Needs Homebrew first"; Apply all runs a screen's steps in dependency order),
+("Needs Homebrew first"; a sign-in on Accounts opens the screen that installs its
+tool instead, and Next or Back returns; Apply all runs a screen's steps in dependency order),
 polling of guided/action/info steps (3 s) on the visible screen, the password
 prompt, and `state.json`. `StepView.screen` is the step's own screen (the Doctor
 groups by it). `ViewState.dashboard` lists the dashboard's screens and

@@ -227,8 +227,7 @@ export const essentialSteps: StepDef[] = [
   {
     id: 'tool.claude',
     screen: 'essentials',
-    // On Accounts too: it installs per account, and an agent account's setup has no Essentials step.
-    alsoOn: ['accounts', 'doctor'],
+    alsoOn: ['doctor'],
     title: 'Claude Code',
     goal: 'Installed',
     why: 'Anthropic\'s coding agent CLI. Both runners drive it. Every account needs its own copy, even if another account on this Mac has it. No administrator needed.',
