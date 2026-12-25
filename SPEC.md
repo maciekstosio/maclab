@@ -402,14 +402,18 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
 ## 6. Distribution
 
 - `bun run package` builds an ad hoc signed arm64 app using electron-builder.
+  With `MACLAB_NOTARY_PROFILE` it is signed with Developer ID (hardened runtime,
+  only the JIT entitlement), notarized and stapled.
   The bundled Node entry point stays outside ASAR for ELECTRON_RUN_AS_NODE.
 - `install.sh` checks SHA-256 and the app signature before replacing maclab.
   Use `MACLAB_RELEASE_DIR` for private builds. Otherwise it downloads the latest
   release from maciekstosio/maclab. See README.md for the offline procedure.
 - Install to /Applications when writable or ~/Applications otherwise.
   ~/.local/bin/maclab starts the TUI and `maclab gui` opens the desktop app.
-- A version tag builds and tests the archive before publishing. Developer ID
-  signing and notarization remain the final distribution step.
+- The Package maclab workflow signs, notarizes and tests the package on a `v*` tag
+  or by hand (`sign=false` for an ad hoc one) and keeps it as an artifact.
+  The certificate and a notary API key are repository secrets (README); no Apple
+  login is stored on GitHub. Publishing a release stays a manual step.
 
 ## 7. Testing
 
@@ -617,14 +621,20 @@ Implemented (M3, second part):
   id; "not selected"). Apply: `brew install xcodes aria2` if needed; maclab's
   **Sign in to Apple Developer** dialog (prompt `apple-id`); one root script:
   Apple ID + password from secret files into `XCODES_USERNAME`/`XCODES_PASSWORD`,
-  `script -q /dev/null xcodes install --latest --select --experimental-unxip
-  --empty-trash`, then `xcodebuild -license accept` and `-runFirstLaunch`.
-  When xcodes prints its two-factor line, maclab shows the **Two-factor code**
-  prompt (`code`) and writes the code to `$MACLAB_SECRETS/code`, which the script's
-  input waits for (`AdminExecOptions.answers`). xcodes runs as root, so its
-  Apple session isn't kept for the next install: each Xcode install asks again.
-  Not tested against Apple for real (needs a real Apple ID); the script, prompts
-  and answer file are covered by tests.
+  `script` gives xcodes a terminal with echo disabled for the install, followed by
+  `xcodebuild -license accept` and `-runFirstLaunch` on success.
+  For interactive admin commands NodeSystem tails a private 0600 output file.
+  This lets the GUI and unlocked accounts respond while AppleScript is still
+  running. A partial line can trigger the **Two-factor code** prompt once.
+  Its answer goes to `$MACLAB_SECRETS/code` by atomic rename. Cancellation
+  or a 15-minute timeout from prompt detection stops xcodes. No timeout starts
+  for a cached login. The temporary directory is removed after the command.
+  Questions maclab can't answer (a refused password, a federated Apple ID, a choice
+  of phone number) stop xcodes at once with the reason (`SIGN_IN_DEAD_ENDS`).
+  `bun run e2e -- --xcode-auth` uses real sudo, AppleScript and PTYs with
+  fake xcodes and xcodebuild in Tart. It supplies the VM admin credentials
+  instead of clicking the native authorization dialog. Live Apple login
+  and the Xcode download still need a real Apple ID.
 - `pkg.ios-simulator` (admin, after Xcode): check `xcrun simctl list runtimes
   --json` (newest available iOS runtime); apply `xcodebuild -downloadPlatform iOS`.
 - `pkg.android-tools` (cask `android-commandlinetools`; check its
