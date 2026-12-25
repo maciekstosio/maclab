@@ -89,7 +89,7 @@ describe('fresh Mac, full flow', () => {
 
     await engine.dispatch({ type: 'applyAll' });
     expect(Object.values(statuses()).every((s) => s === 'done')).toBe(true);
-    expect(prompts.slice(1)).toEqual(['install Xcode Command Line Tools', 'install Homebrew']);
+    expect(prompts.slice(1)).toEqual(['install Xcode Command Line Tools', 'install Homebrew', 'install Tailscale']);
     await go('tailscale');
 
     await personDoes('tailscale.connected');

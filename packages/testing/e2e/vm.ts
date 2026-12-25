@@ -192,6 +192,10 @@ async function main() {
     scpTo(join(build, 'maclab-e2e'), 'maclab-e2e');
     scpTo(join(build, 'maclab-capture'), 'maclab-capture');
 
+    // The vanilla image's sudo needs no password; a real Mac's does, and a step that forgets that must fail here.
+    const strict = ssh("sudo -n /bin/sh -c 'grep -l NOPASSWD /etc/sudoers.d/* | xargs rm -f'; sudo -k; ! sudo -n true 2>/dev/null");
+    if (strict.code) throw new Error('sudo in the VM still works without a password');
+
     if (record) {
       // A Terminal inside the VM, sized and placed by escape sequences (no Automation permission needed).
       const watcher = `#!/bin/zsh\nprintf '\\e[3;0;0t\\e[8;46;120t'\nclear\necho 'maclab end-to-end test: live output'\necho\ntail -n +1 -f ~/e2e.log\n`;

@@ -1,4 +1,4 @@
-import type { Role, StepContext, StepDef } from '../types';
+import type { ExecResult, Role, StepContext, StepDef } from '../types';
 import { PATHS, claudePath, firstLine, lastLine, must, probe, quote, run } from '../util';
 import { tailscaleCli } from './guided';
 
@@ -14,14 +14,42 @@ export type BrewSubcommand = 'install' | 'upgrade';
  * refuses root and must stay single-owner, so it runs as the owner of its prefix.
  */
 export function brewAsOwnerScript(args: string[], sub: BrewSubcommand = 'install'): string {
-  return [
-    'set -e',
-    `owner=$(${PATHS.stat} -f %Su ${PATHS.homebrewPrefix})`,
-    'if [ -z "$owner" ] || [ "$owner" = root ]; then echo "Homebrew has no admin owner ($owner)" >&2; exit 1; fi',
+  return [...brewOwner, asOwner([sub, ...args])].join('\n');
+}
+
+const asOwner = (args: string[]) => `${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${[PATHS.brew, ...args].map(quote).join(' ')}`;
+
+const brewOwner = [
+  'set -e',
+  `owner=$(${PATHS.stat} -f %Su ${PATHS.homebrewPrefix})`,
+  'if [ -z "$owner" ] || [ "$owner" = root ]; then echo "Homebrew has no admin owner ($owner)" >&2; exit 1; fi',
     // Homebrew needs a working directory its owner can read.
     'cd /',
-    `${PATHS.sudo} -H -u "$owner" /usr/bin/env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 ${[PATHS.brew, sub, ...args].map(quote).join(' ')}`,
-  ].join('\n');
+];
+
+/**
+ * A cask that is a .pkg: brew would run `sudo installer` itself, with no way to
+ * ask for the password here. So brew only downloads it and checks its sha256, and
+ * maclab runs the installer with its own admin prompt.
+ */
+async function pkgCaskInstall(ctx: StepContext, cask: string, reason: string) {
+  const opts = { reason, onLine: (l: string) => ctx.log(l), timeoutMs: 30 * 60_000 };
+  const fetch = ['fetch', '--cask', cask];
+  const cached = ['--cache', '--cask', cask];
+  if (ctx.role === 'admin') {
+    ctx.progress('downloading');
+    await must(ctx, PATHS.brew, fetch, opts.timeoutMs);
+    const pkg = lastLine((await must(ctx, PATHS.brew, cached, 60_000)).stdout);
+    if (!/^\/.+\.pkg$/.test(pkg)) throw new Error(`Homebrew downloaded no .pkg for ${cask}`);
+    ctx.progress('installing');
+    const r = await ctx.sys.execAsAdmin(`${PATHS.installer} -pkg ${quote(pkg)} -target /`, opts);
+    if (r.code !== 0) throw new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'installer failed');
+    return;
+  }
+  ctx.progress('installing');
+  const script = [...brewOwner, asOwner(fetch), `pkg=$(${asOwner(cached)})`, `${PATHS.installer} -pkg "$pkg" -target /`].join('\n');
+  const r = await ctx.sys.execAsAdmin(script, opts);
+  if (r.code !== 0) throw new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'installer failed');
 }
 
 export const brewCommand = (args: string[], sub: BrewSubcommand = 'install') => (_c: unknown, _sys: unknown, role: Role) => {
@@ -33,11 +61,19 @@ export const brewCommand = (args: string[], sub: BrewSubcommand = 'install') => 
 export async function brewRun(ctx: StepContext, sub: BrewSubcommand, args: string[], reason: string, timeoutMs = 30 * 60_000) {
   ctx.progress('installing');
   if (ctx.role === 'admin') {
-    await must(ctx, PATHS.brew, [sub, ...args], timeoutMs);
+    const r = await run(ctx, PATHS.brew, [sub, ...args], timeoutMs);
+    if (r.code !== 0) throw brewError(r, sub, args);
     return;
   }
   const r = await ctx.sys.execAsAdmin(brewAsOwnerScript(args, sub), { reason, onLine: (l) => ctx.log(l), timeoutMs });
-  if (r.code !== 0) throw new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'brew failed');
+  if (r.code !== 0) throw brewError(r, sub, args);
+}
+
+/** A package whose own installer or uninstaller calls sudo can only ask for the password in a terminal. */
+function brewError(r: ExecResult, sub: BrewSubcommand, args: string[]): Error {
+  if (/sudo: a (password|terminal) is required/.test(`${r.stderr}\n${r.stdout}`))
+    return new Error(`One of these packages asks for your password itself. As the administrator, run in Terminal: ${[PATHS.brew, sub, ...args].join(' ')}`);
+  return new Error(lastLine(r.stderr) || lastLine(r.stdout) || 'brew failed');
 }
 
 const brewInstall = (ctx: StepContext, args: string[]) => brewRun(ctx, 'install', args, `install ${args.at(-1)}`);
@@ -169,7 +205,11 @@ export const essentialSteps: StepDef[] = [
     mode: 'auto',
     dependsOn: ['tool.homebrew'],
     brew: true,
-    commands: brewCommand(['--cask', 'tailscale-app']),
+    password: true,
+    commands: (_c, _sys, role) => [
+      `${role === 'standard' ? "# as Homebrew's owner: " : ''}${PATHS.brew} fetch --cask tailscale-app   # downloads and verifies the .pkg`,
+      `sudo ${PATHS.installer} -pkg <that .pkg> -target /`,
+    ],
     async check(ctx) {
       // The app's binary can't run outside the desktop session (e.g. over SSH):
       // read the bundle's version instead of executing it.
@@ -182,7 +222,7 @@ export const essentialSteps: StepDef[] = [
       const v = await version(ctx, cli, ['version']);
       return cli === PATHS.tailscaleBrewCli && v.ok ? { ok: true, detail: `${v.detail} (Homebrew CLI)` } : v;
     },
-    apply: (ctx) => brewInstall(ctx, ['--cask', 'tailscale-app']),
+    apply: (ctx) => pkgCaskInstall(ctx, 'tailscale-app', 'install Tailscale'),
   },
   {
     id: 'tool.claude',
