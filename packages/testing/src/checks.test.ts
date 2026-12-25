@@ -127,6 +127,14 @@ describe('guided and account checks', () => {
     expect(ssh.detail).toContain('Status unavailable');
     const running = await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.running' }, [PATHS.tailscaleApp]));
     expect(running).toEqual({ ok: true, detail: 'Connected as mac-mini.tailnet-0000.ts.net (100.64.0.1)' });
+
+    // Without this the app's binary acts as the GUI, unless maclab was started from a terminal.
+    const sys = answering({ [TS_STATUS]: 'tailscale-status.running' }, [PATHS.tailscaleApp]);
+    const envs: unknown[] = [];
+    const exec = sys.exec.bind(sys);
+    sys.exec = (c, a, o) => (envs.push(o?.env), exec(c, a, o));
+    await check('tailscale.connected', sys);
+    expect(envs).toEqual([{ TAILSCALE_BE_CLI: '1' }]);
     expect(await check('tailscale.connected', answering({ [TS_STATUS]: 'tailscale-status.needslogin' }, [PATHS.tailscaleApp]))).toEqual({
       ok: false,
       detail: 'Waiting for you to sign in',

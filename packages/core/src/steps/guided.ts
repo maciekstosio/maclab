@@ -18,7 +18,9 @@ export async function tailscaleCli(ctx: StepContext): Promise<string | null> {
 export async function tailscaleStatus(ctx: StepContext): Promise<TailscaleStatus> {
   const cli = await tailscaleCli(ctx);
   if (!cli) return { running: false, state: 'NotInstalled', name: null, ip: null };
-  const r = await probe(ctx, cli, ['status', '--json']);
+  // The app's binary is both the app and the CLI. It tells them apart by the terminal's
+  // variables (TERM, SHLVL), which an app opened from Finder or at login doesn't have.
+  const r = await probe(ctx, cli, ['status', '--json'], { TAILSCALE_BE_CLI: '1' });
   try {
     const j = JSON.parse(r.stdout) as {
       BackendState?: string;
