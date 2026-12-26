@@ -411,13 +411,14 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
   The bundled Node entry point stays outside ASAR for ELECTRON_RUN_AS_NODE.
 - `install.sh` checks SHA-256 and the app signature before replacing maclab.
   Use `MACLAB_RELEASE_DIR` for private builds. Otherwise it downloads the latest
-  release from maciekstosio/maclab. See README.md for the offline procedure.
+  release from maciekstosio/maclab.
 - Install to /Applications when writable or ~/Applications otherwise.
   ~/.local/bin/maclab starts the TUI and `maclab gui` opens the desktop app.
 - The Package maclab workflow signs, notarizes and tests the package on a `v*` tag
   or by hand (`sign=false` for an ad hoc one) and keeps it as an artifact.
-  The certificate and a notary API key are repository secrets (README); no Apple
-  login is stored on GitHub. Publishing a release stays a manual step.
+  The certificate and a notary API key are repository secrets (named in
+  `scripts/ci-signing.sh`); no Apple login is stored on GitHub. Publishing a
+  release stays a manual step.
 
 ## 7. Testing
 
