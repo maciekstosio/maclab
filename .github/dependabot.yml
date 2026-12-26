@@ -1,0 +1,8 @@
+# The release workflow pins its actions to exact commits, because it handles the
+# signing certificate. This opens a PR when a newer version is out.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
