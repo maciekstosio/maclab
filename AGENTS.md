@@ -36,6 +36,7 @@ bun apps/tui/src/main.tsx --test --as partial --screen doctor --print   # the da
 bun run gui:hybrid -- --panel                             # Electron GUI with overrides panel
 bun --cwd apps/desktop scripts/drive.ts                   # click through the GUI (wizard, Doctor, Updates), screenshots in apps/desktop/.shots
 bun --cwd apps/desktop scripts/tray-icon.ts               # redraw the menu bar icon (assets/trayTemplate*.png)
+bun --cwd apps/desktop scripts/app-icon.ts                # redraw the app icon (icon.icns, docs/icon.png)
 MACLAB_SCREENSHOT=/tmp/x.png apps/desktop/node_modules/.bin/electron apps/desktop --test --as done --screen connect
 MACLAB_SCREENSHOT=/tmp/d.png MACLAB_SCREENSHOT_HEIGHT=1500 …electron apps/desktop --test --as done --choose preset=gui-host,agent=create --screen doctor   # choices + a tall window
 bun run capture --label <name>                            # record read-only command output as fixtures

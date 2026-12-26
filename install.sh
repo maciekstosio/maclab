@@ -26,12 +26,12 @@ install_maclab() {
     fi
   }
   fetch_asset SHA256SUMS
-  zip=$(awk 'NR==1 {print $2}' "$work/SHA256SUMS")
-  printf '%s\n' "$zip" | grep -Eq '^maclab-[0-9]+\.[0-9]+\.[0-9]+-arm64\.zip$' || exit 1
-  fetch_asset "$zip"
+  archive=$(awk 'NR==1 {print $2}' "$work/SHA256SUMS")
+  printf '%s\n' "$archive" | grep -Eq '^maclab-[0-9]+\.[0-9]+\.[0-9]+-arm64\.tar\.xz$' || exit 1
+  fetch_asset "$archive"
   expected=$(awk 'NR==1 {print $1}' "$work/SHA256SUMS")
-  (cd "$work" && printf '%s  %s\n' "$expected" "$zip" | shasum -a 256 -c -)
-  ditto -x -k "$work/$zip" "$work"
+  (cd "$work" && printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -)
+  tar -xJf "$work/$archive" -C "$work"
   codesign --verify --deep --strict "$work/maclab.app"
   target="$apps/maclab.app"
   if [ -e "$target" ]; then

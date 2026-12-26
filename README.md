@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="96" alt="">
+
 # maclab
 
 Turn a fresh Mac into an always-on machine for AI coding agents that you control
@@ -29,14 +31,13 @@ can stop and run it again at any time. **Show commands** lists what a step will 
 
 You need an Apple Silicon Mac with macOS 26 or newer, and an administrator account.
 
-There is no ready-made download yet. To build it, install [Bun](https://bun.sh), then:
-
 ```sh
-git clone https://github.com/maciekstosio/maclab.git && cd maclab
-bun install --frozen-lockfile
-bun run package
-MACLAB_RELEASE_DIR="$PWD/apps/desktop/release" sh install.sh
+curl -fsSL https://github.com/maciekstosio/maclab/releases/latest/download/install.sh | sh
 ```
+
+Or download `maclab-<version>-arm64.tar.xz` from the
+[latest release](https://github.com/maciekstosio/maclab/releases/latest), open it and
+drag **maclab** to Applications. That gives you the app without the terminal command.
 
 Open **maclab** from Applications, or run `~/.local/bin/maclab` for the terminal version.
 Keep a screen and keyboard connected until the Mac has restarted once and you can reach
@@ -50,11 +51,15 @@ To look around first, start it in test mode, which reads and changes nothing:
 
 ## Develop
 
+Install [Bun](https://bun.sh), clone the repo, then:
+
 ```sh
+bun install
 bun run gui:test       # the app in test mode
 bun run tui:test       # the terminal version in test mode
 bun test packages
 bun run typecheck
+bun run package        # build your own copy in apps/desktop/release
 ```
 
 [SPEC.md](SPEC.md) explains how maclab works, and [CLAUDE.md](CLAUDE.md) has the

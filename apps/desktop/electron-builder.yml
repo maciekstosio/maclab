@@ -5,7 +5,10 @@ npmRebuild: false
 directories:
   app: dist/bundle
   output: release
+# maclab is in English only; the other languages are Chromium's own menus.
+electronLanguages: [en]
 mac:
+  icon: icon.icns
   target: dir
   identity: null
   minimumSystemVersion: "26.0.0"
