@@ -1,71 +1,61 @@
 # maclab
 
-Set up an Apple Silicon Mac running macOS 26 or newer as a GUI development host.
-Start in the administrator account. Keep local access through the first restart.
+Turn a fresh Mac into an always-on machine for AI coding agents that you control
+from your phone. maclab walks you through the setup, does what macOS allows it to
+do, and shows you exactly where to click for the rest.
 
-## Try the private build
+![The Packages screen in test mode](docs/packages.png)
 
-On the build Mac, run `bun install --frozen-lockfile` and `bun run package`.
-Copy **install.sh**, **SHA256SUMS** and **maclab-0.1.0-arm64.zip** from
-`apps/desktop/release` together to a trusted folder on the test Mac.
-From that folder run
+## What it does
 
-```sh
-MACLAB_RELEASE_DIR="$PWD" sh install.sh
-export PATH="$HOME/.local/bin:$PATH"
-maclab --test --screen essentials --print
-maclab gui --test
-```
+- **Keeps the Mac running:** no sleep, restart after a power cut, firewall on.
+  Choose automatic login so it recovers by itself, or FileVault for an encrypted disk.
+- **Installs the essentials:** Xcode Command Line Tools, Homebrew, GitHub CLI, mise,
+  Tailscale, Claude Code and Codex.
+- **Sets up remote access:** Tailscale, SSH and Screen Sharing.
+- **Separates the agents:** AI tools can run in their own standard account, away from
+  your admin account.
+- **Connects your phone:** installs [Orca](https://github.com/stablyai/orca) or
+  [T3 Code](https://github.com/pingdotgg/t3code) and helps you pair it.
+- **Adds developer tools:** pick what you need for mobile (Xcode, iOS Simulator,
+  Android SDK), web, backend and AI.
+- **Looks after it later:** Doctor finds and fixes settings that changed, and Updates
+  upgrades the tools from Homebrew and mise.
 
-Quit the test instance from the menu bar. Run `maclab gui` for real setup
-or `maclab` for the terminal wizard. The GUI registers itself at login in real mode.
-The installer uses /Applications when writable, otherwise ~/Applications.
-The terminal command is per user. Open the shared app from Finder as the agent.
+Use it as a menu bar app or in the terminal. Every step checks the Mac first, so you
+can stop and run it again at any time. **Show commands** lists what a step will run.
 
-A notarized build opens normally however you copied it. An ad hoc build
-(plain `bun run package`) is blocked by macOS if it came through a browser or
-AirDrop: copy it with `scp`. SHA-256 checks transfer integrity only.
+## Install
 
-## Verification and releases
+You need an Apple Silicon Mac with macOS 26 or newer, and an administrator account.
 
-- `bun test packages`, `bun run typecheck`, then `bun run package` and
-  `bash scripts/test-release.sh` for an isolated install and checksum failure test.
-- `bun run e2e -- --xcode-auth` tests interactive Xcode authentication in Tart
-  for an admin and an unlocked standard account. It uses a fake xcodes and
-  requires no Apple credentials.
-- With Tart and Local Network access, `bun run e2e -- --release` tests the installer
-  and packaged test-mode TUI in a fresh VM. Separately, `bun run e2e -- --android`
-  exercises real setup in a disposable VM, including the agent account.
-  Allow an extra 24 GiB for its temporary Android SDK disk.
-- The Package maclab workflow tests, signs, notarizes and packages maclab on a
-  `v*` tag, or by hand from the Actions tab. Turn "sign" off for an ad hoc build,
-  which needs no secrets.
-
-To release:
+There is no ready-made download yet. To build it, install [Bun](https://bun.sh), then:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
-gh run watch                       # pick the Package maclab run
-gh run download <run id> -n maclab-arm64 -D release-0.1.0
-cd release-0.1.0 && gh release create v0.1.0 --generate-notes maclab-0.1.0-arm64.zip SHA256SUMS install.sh
+git clone https://github.com/maciekstosio/maclab.git && cd maclab
+bun install --frozen-lockfile
+bun run package
+MACLAB_RELEASE_DIR="$PWD/apps/desktop/release" sh install.sh
 ```
 
-The workflow needs these repository secrets:
+Open **maclab** from Applications, or run `~/.local/bin/maclab` for the terminal version.
+Keep a screen and keyboard connected until the Mac has restarted once and you can reach
+it remotely.
 
-| Secret | Value |
-| --- | --- |
-| `CSC_LINK` | Developer ID Application certificate with its private key, exported from Keychain Access as .p12, in base64 |
-| `CSC_KEY_PASSWORD` | the password chosen for that export; leave the secret out if there is none |
-| `APPLE_API_KEY` | contents of the App Store Connect team API key (`AuthKey_….p8`, Developer role) |
-| `APPLE_API_KEY_ID` | its Key ID |
-| `APPLE_API_ISSUER` | the Issuer ID shown above the list of team keys |
-
-To build the same package on a Mac that has the certificate:
+To look around first, start it in test mode, which reads and changes nothing:
 
 ```sh
-xcrun notarytool store-credentials maclab-notary    # once: Apple ID, team ID, app-specific password
-MACLAB_NOTARY_PROFILE=maclab-notary bun run package 0.1.0
-bash scripts/test-release.sh
+~/.local/bin/maclab gui --test
 ```
 
-`install.sh`'s default download URL works without a login only if the release is public.
+## Develop
+
+```sh
+bun run gui:test       # the app in test mode
+bun run tui:test       # the terminal version in test mode
+bun test packages
+bun run typecheck
+```
+
+[SPEC.md](SPEC.md) explains how maclab works, and [CLAUDE.md](CLAUDE.md) has the
+project layout, more commands and the rules for changes.
