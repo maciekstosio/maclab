@@ -414,11 +414,13 @@ Anyone — you, Claude, Codex — can run the full UI with realistic behaviour a
   release from maciekstosio/maclab.
 - Install to /Applications when writable or ~/Applications otherwise.
   ~/.local/bin/maclab starts the TUI and `maclab gui` opens the desktop app.
+- The download is one `maclab-<version>-arm64.tar.xz` (about 80 MB; a zip is 116 MB),
+  with only Chromium's English files. The app icon is drawn by `scripts/app-icon.ts`.
 - The Package maclab workflow signs, notarizes and tests the package on a `v*` tag
-  or by hand (`sign=false` for an ad hoc one) and keeps it as an artifact.
+  or by hand (`sign=false` for an ad hoc one) and keeps it as an artifact. For a tag,
+  a second job publishes it as a GitHub release; only an admin can create `v*` tags.
   The certificate and a notary API key are repository secrets (named in
-  `scripts/ci-signing.sh`); no Apple login is stored on GitHub. Publishing a
-  release stays a manual step.
+  `scripts/ci-signing.sh`); no Apple login is stored on GitHub.
 
 ## 7. Testing
 

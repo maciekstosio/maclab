@@ -1,4 +1,5 @@
-# Tests, signs, notarizes and packages maclab. The secrets are listed in README.
+# Tests, signs, notarizes and packages maclab. Pushing a v* tag also publishes it as a
+# GitHub release. The secrets are listed in scripts/ci-signing.sh.
 name: Package maclab
 on:
   push:
@@ -53,13 +54,29 @@ jobs:
         with:
           name: maclab-arm64
           path: |
-            apps/desktop/release/*.zip
+            apps/desktop/release/*.tar.xz
             apps/desktop/release/SHA256SUMS
             apps/desktop/release/install.sh
-            apps/desktop/release/maclab-offline.tar
           if-no-files-found: error
+          compression-level: 0 # already compressed
       - name: Remove the certificate and the notary key
         if: always() && env.SIGN == 'true'
         run: |
           security delete-keychain "$RUNNER_TEMP/maclab-signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/maclab-notary.p8"
+  # Separate from the job above, so nothing that builds the app can write to the repository.
+  publish:
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" -n maclab-arm64 -D release
+      - run: cd release && sha256sum -c SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "maclab ${GITHUB_REF_NAME#v}" --generate-notes release/*
