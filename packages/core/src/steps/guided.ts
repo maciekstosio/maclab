@@ -18,7 +18,9 @@ export async function tailscaleCli(ctx: StepContext): Promise<string | null> {
 export async function tailscaleStatus(ctx: StepContext): Promise<TailscaleStatus> {
   const cli = await tailscaleCli(ctx);
   if (!cli) return { running: false, state: 'NotInstalled', name: null, ip: null };
-  const r = await probe(ctx, cli, ['status', '--json']);
+  // The app's binary is both the app and the CLI. It tells them apart by the terminal's
+  // variables (TERM, SHLVL), which an app opened from Finder or at login doesn't have.
+  const r = await probe(ctx, cli, ['status', '--json'], { TAILSCALE_BE_CLI: '1' });
   try {
     const j = JSON.parse(r.stdout) as {
       BackendState?: string;
@@ -86,13 +88,13 @@ export const guidedSteps: StepDef[] = [
     why: 'Terminal access for maintenance, from your laptop or phone over Tailscale.',
     mode: 'guided',
     guide: {
-      instructions: ['Open System Settings → General → Sharing.', 'Turn on "Remote Login".', 'Keep access limited to your account.'],
+      instructions: ['Open System Settings → General → Sharing.', 'Scroll to the bottom. Under Advanced, turn on "Remote Login".', 'Keep access limited to your account.'],
       settingsUrl: SHARING,
       openLabel: 'Open Sharing settings',
     },
     async check(ctx) {
       const ok = await listening(ctx, 22);
-      return { ok, detail: ok ? 'SSH is accepting connections' : 'Remote Login is off' };
+      return { ok, detail: ok ? 'SSH is accepting connections' : 'Off. Turn it on under Advanced, at the bottom of Sharing settings' };
     },
   },
   {

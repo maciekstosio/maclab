@@ -24,7 +24,7 @@ import type {
   System,
   ViewState,
 } from './types';
-import { DASHBOARD, FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES } from './types';
+import { DASHBOARD, FLOW, MACHINE_SCREENS, MIN_PASSWORD_LENGTH, OVERRIDES, SCREEN_TITLES } from './types';
 import { AGENT_ACCOUNT, accountNameError } from './util';
 
 export const ALL_STEPS: StepDef[] = [
@@ -169,6 +169,8 @@ export class Engine {
   private connect: ConnectInfo = { tailscaleName: null, tailscaleIp: null };
   private listeners = new Set<(v: ViewState) => void>();
   private pollToken = 0;
+  /** The screen a sign-in sent the person away from (sendToInstall). */
+  private returnTo: ScreenId | null = null;
   private stopped = false;
   private readonly steps: StepDef[];
   private readonly pollMs: number;
@@ -394,6 +396,7 @@ export class Engine {
   }
 
   private async move(delta: number): Promise<void> {
+    if (this.returnTo) return this.enter(this.returnTo);
     if (this.screen === 'ready' && delta > 0) {
       // Finishing the wizard: from now on maclab opens on the Doctor.
       this.setupDone = true;
@@ -408,6 +411,7 @@ export class Engine {
   }
 
   private async enter(screen: ScreenId): Promise<void> {
+    this.returnTo = null;
     this.screen = this.reachable(screen) ? screen : this.flow[0]!;
     await this.save();
     this.emit();
@@ -574,7 +578,30 @@ export class Engine {
       return;
     }
     if (step.admin && !step.apply) return this.runAdminBatch([step]);
+    if (this.screen === 'accounts' && (await this.sendToInstall(step))) return;
     await this.runStep(step);
+  }
+
+  /** A sign-in whose tool isn't installed: opens the screen that installs it. Next or Back then returns here. */
+  private async sendToInstall(login: StepDef): Promise<boolean> {
+    for (const dep of login.dependsOn ?? []) {
+      const def = this.steps.find((s) => s.id === dep);
+      if (!def || !this.reachable(def.screen) || (await this.check(def, true))) continue;
+      const from = this.screen;
+      if (this.status.get(login.id)?.kind === 'failed') this.status.delete(login.id);
+      await this.enter(def.screen);
+      this.returnTo = from;
+      this.message = `${this.managed(def) ? `Unlock, then install ${def.title}` : `Install ${def.title}`} here. Then go back to log in.`;
+      return true;
+    }
+    return false;
+  }
+
+  /** For a missing dependency that isn't on this screen: who installs it, and where. */
+  private whereToGet(def: StepDef): string {
+    if (this.managed(def)) return '. An administrator has to install it.';
+    if (this.screenSteps(this.screen).includes(def)) return '';
+    return `. Install it on the ${SCREEN_TITLES[def.screen]} screen.`;
   }
 
   private async runStep(step: StepDef): Promise<void> {
@@ -584,7 +611,7 @@ export class Engine {
       const def = this.steps.find((s) => s.id === dep);
       // A dependency on another screen may not have been checked yet.
       if (def && (await this.check(def, true))) continue;
-      this.set(step.id, { kind: 'failed', reason: `Needs ${def?.title ?? dep} first` });
+      this.set(step.id, { kind: 'failed', reason: `Needs ${def?.title ?? dep} first${def ? this.whereToGet(def) : ''}` });
       return;
     }
     if (!step.apply) {

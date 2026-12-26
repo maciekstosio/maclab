@@ -75,12 +75,34 @@ describe('essentials', () => {
   test.each([
     ['tool.gh', 'install gh'],
     ['tool.mise', 'install mise'],
-    ['tool.tailscale', 'install --cask tailscale-app'],
     ['tool.codex', 'install --cask codex'],
   ])('%s runs brew %s', async (id, args) => {
     const sys = new RecordingSystem(() => ok);
     await apply(id, sys);
     expect(sys.calls).toEqual([`${PATHS.brew} ${args}`]);
+  });
+
+  test('Tailscale: brew only downloads the .pkg; the installer runs through the admin prompt, so brew never needs sudo', async () => {
+    const pkg = "/Users/admin/Library/Caches/Homebrew/downloads/abc--Tailscale-1.106.7-macos.pkg";
+    const sys = new RecordingSystem((_c, a) => (a[0] === '--cache' ? { code: 0, stdout: `${pkg}\n`, stderr: '' } : ok));
+    await apply('tool.tailscale', sys);
+    expect(sys.calls).toEqual([`${PATHS.brew} fetch --cask tailscale-app`, `${PATHS.brew} --cache --cask tailscale-app`, `(admin) ${PATHS.installer} -pkg ${pkg} -target /`]);
+
+    await expect(apply('tool.tailscale', new RecordingSystem(() => ok))).rejects.toThrow('no .pkg');
+
+    // After Unlock: one admin script, brew as its owner, only the installer as root.
+    const std = new RecordingSystem(() => ok);
+    await apply('tool.tailscale', std, undefined, { role: 'standard' });
+    expect(std.calls).toHaveLength(1);
+    const lines = std.calls[0]!.split('\n');
+    for (const l of lines.filter((x) => x.includes(PATHS.brew))) expect(l).toContain('sudo -H -u "$owner"');
+    expect(lines.at(-1)).toBe(`${PATHS.installer} -pkg "$pkg" -target /`);
+    expect(std.calls[0]).not.toContain('install --cask');
+  });
+
+  test('a package that calls sudo itself: says which command to run in Terminal', async () => {
+    const sys = new RecordingSystem(() => ({ code: 1, stdout: '', stderr: 'sudo: a terminal is required to read the password\nsudo: a password is required\nError: Failure while executing' }));
+    await expect(apply('update.brew', sys)).rejects.toThrow(`run in Terminal: ${PATHS.brew} upgrade`);
   });
 
   test('brew failure surfaces its last line', async () => {

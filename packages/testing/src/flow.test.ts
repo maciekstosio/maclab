@@ -89,7 +89,7 @@ describe('fresh Mac, full flow', () => {
 
     await engine.dispatch({ type: 'applyAll' });
     expect(Object.values(statuses()).every((s) => s === 'done')).toBe(true);
-    expect(prompts.slice(1)).toEqual(['install Xcode Command Line Tools', 'install Homebrew']);
+    expect(prompts.slice(1)).toEqual(['install Xcode Command Line Tools', 'install Homebrew', 'install Tailscale']);
     await go('tailscale');
 
     await personDoes('tailscale.connected');
@@ -444,6 +444,34 @@ describe('dashboard', () => {
     await engine.dispatch({ type: 'runStep', id: 'update.mise' });
     expect(statuses()['update.mise']).toBe('done');
     expect(step('update.mise').log.join('\n')).toContain('[simulated] $ /opt/homebrew/bin/mise upgrade <your tools>');
+  });
+
+  test('agent account: a sign-in whose tool is missing opens Essentials, and going back returns to Accounts', async () => {
+    const { engine, view, step } = await setup('fresh', { role: 'standard' });
+    await engine.dispatch({ type: 'chooseRunner', runner: 'orca' });
+    await engine.dispatch({ type: 'goto', screen: 'accounts' });
+
+    // Claude Code is this account's own: no administrator needed.
+    await engine.dispatch({ type: 'runStep', id: 'account.claude' });
+    expect(view().screen).toBe('essentials');
+    expect(view().message).toBe('Install Claude Code here. Then go back to log in.');
+    await engine.dispatch({ type: 'applyAll' });
+    expect(step('tool.claude').status.kind).toBe('done');
+    await engine.dispatch({ type: 'next' });
+    expect(view().screen).toBe('accounts');
+    await engine.dispatch({ type: 'runStep', id: 'account.claude' });
+    expect(view().screen).toBe('accounts');
+    expect(step('account.claude').status.kind).toBe('done');
+
+    // Codex is shared: an administrator installs it.
+    await engine.dispatch({ type: 'runStep', id: 'account.codex' });
+    expect(view().screen).toBe('essentials');
+    expect(view().message).toBe('Unlock, then install Codex here. Then go back to log in.');
+
+    // Going elsewhere forgets it: back leads into the wizard as usual.
+    await engine.dispatch({ type: 'goto', screen: 'tailscale' });
+    await engine.dispatch({ type: 'back' });
+    expect(view().screen).toBe('runner');
   });
 
   test('admin who handed the runner to an agent account: no runner or logins on their Doctor', async () => {

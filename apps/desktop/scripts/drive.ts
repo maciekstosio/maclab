@@ -35,8 +35,8 @@ await click('apply');
 await page.waitForSelector('.progress, .step.running');
 await page.waitForTimeout(1500);
 await shot('4-essentials-running');
-// CLT and Homebrew each ask for the (simulated) password.
-for (let i = 0; i < 2; i++) {
+// CLT, Homebrew and Tailscale each ask for the (simulated) password.
+for (let i = 0; i < 3; i++) {
   await page.getByTestId('password').waitFor({ timeout: 30000 });
   await page.getByTestId('password').fill('secret');
   await click('password-ok');

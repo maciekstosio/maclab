@@ -123,7 +123,7 @@ Row states: `checking → missing | installed(version) → queued → downloadin
 | git | from CLT | CLT |
 | gh | brew | Homebrew |
 | mise | brew | Homebrew |
-| Tailscale (standalone app) | brew cask `tailscale-app` or official pkg | Homebrew |
+| Tailscale (standalone app) | official pkg, downloaded and verified with `brew fetch --cask tailscale-app` | Homebrew |
 | Claude Code CLI | official installer | — |
 | Codex CLI | GitHub releases (openai/codex) or brew | Homebrew |
 
@@ -301,7 +301,8 @@ Statuses: `unknown | checking | done | missing | queued | running(phase, progres
 A step is done only if its `check()` passes now; failures stay visible until it does.
 
 The **engine** owns screens, statuses, logs, sudo batching, dependency waits
-("Needs Homebrew first"; Apply all runs a screen's steps in dependency order),
+("Needs Homebrew first"; a sign-in on Accounts opens the screen that installs its
+tool instead, and Next or Back returns; Apply all runs a screen's steps in dependency order),
 polling of guided/action/info steps (3 s) on the visible screen, the password
 prompt, and `state.json`. `StepView.screen` is the step's own screen (the Doctor
 groups by it). `ViewState.dashboard` lists the dashboard's screens and
@@ -342,6 +343,9 @@ only ever piped (sudo, osascript stdin) or in those files.
 Homebrew never runs as root: a standard user's (unlocked) brew installs run as
 one admin script that does `sudo -H -u <owner of /opt/homebrew> brew install …`
 (and refuses if the owner is root). Admins run brew directly, as before.
+Brew never needs sudo itself (it couldn't ask for the password): Tailscale's cask
+is a .pkg, so brew only downloads it and maclab runs `installer` as admin. brew
+then doesn't list it; the app updates itself.
 
 All commands use absolute paths (`/opt/homebrew/bin/brew`, …) because an app
 launched from Finder has no shell PATH.
